@@ -38,8 +38,12 @@ export async function generateWithFallback(options: {
     // de extratos a falhar com o erro cru da Gemini — "This model is
     // currently experiencing high demand" — visível tal e qual ao
     // administrador, em vez de uma mensagem compreensível ou de esperar o
-    // suficiente para o pico passar).
-    for (let attempt = 1; attempt <= 3; attempt++) {
+    // suficiente para o pico passar). Só 2 tentativas, não 3 — a chave está
+    // no nível gratuito da Gemini, com uma quota diária muito baixa
+    // partilhada por toda a aplicação (incluindo o processamento automático
+    // de emails recebidos); mais tentativas por falha só gasta essa quota
+    // escassa mais depressa, sem aumentar de facto as hipóteses de sucesso.
+    for (let attempt = 1; attempt <= 2; attempt++) {
       try {
         const response = await ai.models.generateContent({
           model: modelName,
@@ -79,10 +83,10 @@ export async function generateWithFallback(options: {
         const is503 = errMsg.includes("503") || errMsg.includes("high demand") || errMsg.includes("UNAVAILABLE");
         ultimoFoiSobrecarga = is503;
 
-        if (is503 && attempt < 3) {
-          // Pausa crescente (1s, depois 2s) antes de insistir no mesmo modelo
-          // ou passar ao seguinte.
-          await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+        if (is503 && attempt < 2) {
+          // 1 pausa de 1s antes de insistir no mesmo modelo ou passar ao
+          // seguinte.
+          await new Promise((resolve) => setTimeout(resolve, 1000));
           continue;
         }
         break; // Tentar próximo modelo candidato
