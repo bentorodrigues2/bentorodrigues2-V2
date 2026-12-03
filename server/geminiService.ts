@@ -28,6 +28,7 @@ export async function generateWithFallback(options: {
   let lastError: any = null;
 
   let ultimoFoiSobrecarga = false;
+  let ultimoFoiQuotaEsgotada = false;
 
   for (const modelName of CANDIDATE_MODELS) {
     // Até 3 tentativas por modelo em caso de sobrecarga temporária (503),
@@ -61,6 +62,20 @@ export async function generateWithFallback(options: {
           );
           break; // Não adianta tentar outros modelos com a mesma chave bloqueada
         }
+        // 429/RESOURCE_EXHAUSTED é um erro TOTALMENTE diferente de um "503
+        // UNAVAILABLE" temporário — é a quota diária (nível gratuito) da
+        // chave GEMINI_API_KEY já esgotada para este modelo, só repõe
+        // passadas várias horas (a própria resposta da Gemini costuma trazer
+        // "retryDelay" na casa das dezenas de milhares de segundos). Insistir
+        // com pausas, ou repetir 3x por modelo, não resolve nada — só gasta
+        // ainda mais depressa a quota que resta nos outros modelos
+        // candidatos. Passa logo ao modelo seguinte, sem pausa nem repetição.
+        const isQuotaEsgotada = errMsg.includes("429") || errMsg.includes("RESOURCE_EXHAUSTED") || errMsg.includes("exceeded your current quota");
+        if (isQuotaEsgotada) {
+          ultimoFoiQuotaEsgotada = true;
+          console.error(`[GeminiService] Quota diária esgotada para o modelo ${modelName}:`, errMsg);
+          break; // Tentar o próximo modelo candidato (pode ter quota própria)
+        }
         const is503 = errMsg.includes("503") || errMsg.includes("high demand") || errMsg.includes("UNAVAILABLE");
         ultimoFoiSobrecarga = is503;
 
@@ -76,6 +91,13 @@ export async function generateWithFallback(options: {
   }
 
   console.error("[GeminiService] Todos os modelos candidatos falharam:", lastError?.message || lastError);
+  if (ultimoFoiQuotaEsgotada) {
+    // Mensagem compreensível e ACIONÁVEL — isto não se resolve sozinho como
+    // o 503, precisa de ativar faturação na conta Google AI Studio/Cloud
+    // ligada à chave GEMINI_API_KEY (o nível gratuito tem um limite diário
+    // muito baixo, insuficiente para uso real e contínuo da aplicação).
+    throw new Error("A quota diária gratuita da chave da Gemini foi esgotada (limite muito baixo do plano gratuito). Isto não se resolve sozinho — é preciso ativar a faturação (plano pago) na conta Google AI Studio associada a esta chave, em https://aistudio.google.com/app/apikey, para aumentar os limites diários. Até lá, as funcionalidades de Inteligência Artificial ficam indisponíveis.");
+  }
   if (ultimoFoiSobrecarga) {
     // Mensagem compreensível em vez do JSON cru da API da Gemini — o
     // administrador não tem de saber o que significa "503 UNAVAILABLE".
