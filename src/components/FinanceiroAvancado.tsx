@@ -357,8 +357,17 @@ export function FinanceiroAvancado({
       transferencias.forEach(h => {
         const mesCorte = new Date(h.data_fim!).getMonth();
         const mesesAntigo = l.meses.map((c, i) => (i >= cursor && i <= mesCorte ? c : null));
-        const totalAntigo = mesesAntigo.reduce((s, c) => s + (c?.valor || 0), 0);
-        if (totalAntigo > 0) {
+        // Total desta fatia = o que AINDA FALTA pagar no período deste
+        // proprietário (pendente), nunca o que já pagou (valor) — confirmado
+        // bug real: a Fração J, dividida por mudança de proprietário, mostrava
+        // 151,38€/247,45€ no "Total" (exatamente a soma do que cada um JÁ
+        // PAGOU) em vez de 0€/0€ (ambos sem dívida), levando o administrador a
+        // crer, por engano, que a fração devia vários meses. A condição de
+        // mostrar a linha continua a ser "houve algum pagamento neste
+        // período" (mesesAntigo.some), para não esconder o histórico de quem
+        // pagou em dia — só o número do Total é que muda de significado.
+        const totalAntigo = mesesAntigo.reduce((s, c) => s + (c?.pendente ?? 0), 0);
+        if (mesesAntigo.some(c => c && c.valor > 0)) {
           historicas.push({
             fracao: l.fracao,
             meses: mesesAntigo,
@@ -373,8 +382,12 @@ export function FinanceiroAvancado({
       });
 
       const mesesAtual = l.meses.map((c, i) => (i >= cursor ? c : null));
-      const totalAtual = mesesAtual.reduce((s, c) => s + (c?.valor || 0), 0);
-      atuais.push({ fracao: l.fracao, meses: mesesAtual, total: totalAtual, nomeExibido: l.fracao.proprietario?.nome || "—", quotaMensal: l.quotaMensal, quotaMensalIdAviso: l.quotaMensalIdAviso });
+      // Idem — pendente do período atual, mais a eventual dívida de arranque
+      // avulsa (totalAvulsoPendente), que antes se perdia sempre que havia
+      // divisão por mudança de proprietário (só entrava no total quando não
+      // havia nenhuma transferência nesse ano).
+      const totalAtual = mesesAtual.reduce((s, c) => s + (c?.pendente ?? 0), 0) + (l.totalAvulsoPendente || 0);
+      atuais.push({ fracao: l.fracao, meses: mesesAtual, total: totalAtual, totalAvulsoPendente: l.totalAvulsoPendente, nomeExibido: l.fracao.proprietario?.nome || "—", quotaMensal: l.quotaMensal, quotaMensalIdAviso: l.quotaMensalIdAviso });
     });
 
     return { mapaLinhas: atuais, mapaLinhasHistoricas: historicas };
