@@ -27,9 +27,18 @@ export async function generateWithFallback(options: {
   const ai = getGenAI();
   let lastError: any = null;
 
+  let ultimoFoiSobrecarga = false;
+
   for (const modelName of CANDIDATE_MODELS) {
-    // Up to 2 attempts per model if temporary 503
-    for (let attempt = 1; attempt <= 2; attempt++) {
+    // Até 3 tentativas por modelo em caso de sobrecarga temporária (503),
+    // com pausa crescente entre tentativas — 2 tentativas com só 600ms uma
+    // vez por cada um dos 3 modelos esgotava-se depressa de mais em picos de
+    // procura mais longos (confirmado em produção: assistente de extração
+    // de extratos a falhar com o erro cru da Gemini — "This model is
+    // currently experiencing high demand" — visível tal e qual ao
+    // administrador, em vez de uma mensagem compreensível ou de esperar o
+    // suficiente para o pico passar).
+    for (let attempt = 1; attempt <= 3; attempt++) {
       try {
         const response = await ai.models.generateContent({
           model: modelName,
@@ -53,10 +62,12 @@ export async function generateWithFallback(options: {
           break; // Não adianta tentar outros modelos com a mesma chave bloqueada
         }
         const is503 = errMsg.includes("503") || errMsg.includes("high demand") || errMsg.includes("UNAVAILABLE");
-        
-        if (is503 && attempt === 1) {
-          // Breve pausa e tenta próximo modelo ou nova tentativa
-          await new Promise((resolve) => setTimeout(resolve, 600));
+        ultimoFoiSobrecarga = is503;
+
+        if (is503 && attempt < 3) {
+          // Pausa crescente (1s, depois 2s) antes de insistir no mesmo modelo
+          // ou passar ao seguinte.
+          await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
           continue;
         }
         break; // Tentar próximo modelo candidato
@@ -65,6 +76,11 @@ export async function generateWithFallback(options: {
   }
 
   console.error("[GeminiService] Todos os modelos candidatos falharam:", lastError?.message || lastError);
+  if (ultimoFoiSobrecarga) {
+    // Mensagem compreensível em vez do JSON cru da API da Gemini — o
+    // administrador não tem de saber o que significa "503 UNAVAILABLE".
+    throw new Error("O serviço de Inteligência Artificial (Gemini) está temporariamente sobrecarregado devido a um pico de procura global. Isto é normal e costuma resolver-se sozinho em poucos minutos — tente novamente dentro de 2 a 5 minutos.");
+  }
   throw lastError || new Error("Não foi possível obter resposta de nenhum modelo Gemini disponível.");
 }
 
