@@ -1,8 +1,8 @@
-import React, { useState } from "react";
-import { Predio, LoggedUser, Movimento, Fracao, Documento, Aviso, Conta, Fornecedor } from "../types";
-import { generateAndDownloadPdf, exportarBalanceteMapaAnualXLS } from "../utils";
+import React, { useState, useEffect } from "react";
+import { Predio, LoggedUser, Movimento, Fracao, Documento, Aviso, Conta, Fornecedor, DividaFornecedor } from "../types";
+import { generateAndDownloadPdf, exportarBalanceteMapaAnualXLS, getPendentesReaisDaFracao } from "../utils";
 import { FiltroRelatoriosPDFModal } from "./FiltroRelatoriosPDFModal";
-import { registarLogAuditoria } from "../lib/supabaseService";
+import { registarLogAuditoria, fetchDividasFornecedoresFromSupabase } from "../lib/supabaseService";
 
 interface GestaoRelatoriosProps {
   predio: Predio;
@@ -54,12 +54,39 @@ const agruparDespesasPorCategoria = (despesas: Movimento[]): Record<string, numb
   return porCategoria;
 };
 const SEM_FORNECEDOR = "Sem Fornecedor Associado";
-const agruparDespesasPorFornecedor = (despesas: Movimento[], fornecedores: Fornecedor[]): Record<string, number> => {
+// Pagamentos de dívidas a fornecedores (GestaoFornecedores → "Pagar Dívida")
+// nem sempre gravam o id_fornecedor no MOVIMENTO resultante, mesmo quando a
+// dívida de origem já sabia perfeitamente quem era o fornecedor — bug real
+// confirmado: um pagamento de 12,30€ à Expressofogo (recarga de extintor)
+// aparecia em "Sem Fornecedor Associado", enquanto só as taxas bancárias
+// residuais da mesma transferência (1,30€, auto-ligadas pelo extrato) é que
+// apareciam corretamente atribuídas à Expressofogo — dando a entender,
+// numa apresentação de contas, que a fatura real tinha sido de 1,30€. Por
+// isso tenta-se sempre, por esta ordem: 1) id_fornecedor do movimento; 2) o
+// nome da dívida a fornecedor cujo pagamento gerou este movimento
+// (id_movimento_pagamento, fonte mais fiável para pagamentos sem
+// id_fornecedor); 3) o nome extraído da própria descrição quando segue o
+// padrão "Pagamento a <Nome> — <motivo>" (usado por pagamentos avulsos sem
+// fornecedor registado, ex: reembolsos ao próprio administrador); só o que
+// sobrar destas 3 tentativas é que fica em "Sem Fornecedor Associado".
+const extrairNomeDaDescricaoPagamento = (descricao: string): string | null => {
+  const m = /^Pagamento a ([^—-]+)[—-]/i.exec((descricao || "").trim());
+  return m ? m[1].trim() : null;
+};
+const agruparDespesasPorFornecedor = (despesas: Movimento[], fornecedores: Fornecedor[], dividas: DividaFornecedor[]): Record<string, number> => {
   const nomePorId: Record<string, string> = {};
   fornecedores.forEach(f => { nomePorId[f.id_fornecedor] = f.nome.trim(); });
+  const nomePorMovimentoPagamento: Record<string, string> = {};
+  dividas.forEach(d => {
+    if (d.id_movimento_pagamento && d.fornecedor_nome) nomePorMovimentoPagamento[d.id_movimento_pagamento] = d.fornecedor_nome.trim();
+  });
   const porFornecedor: Record<string, number> = {};
   despesas.forEach(m => {
-    const nome = (m.id_fornecedor && nomePorId[m.id_fornecedor]) || SEM_FORNECEDOR;
+    const nome =
+      (m.id_fornecedor && nomePorId[m.id_fornecedor]) ||
+      nomePorMovimentoPagamento[m.id_mov] ||
+      extrairNomeDaDescricaoPagamento(m.descricao) ||
+      SEM_FORNECEDOR;
     porFornecedor[nome] = Math.round(((porFornecedor[nome] || 0) + m.valor) * 100) / 100;
   });
   return porFornecedor;
@@ -75,6 +102,17 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
   const [isCompiling, setIsCompiling] = useState(false);
   const [compiledReport, setCompiledReport] = useState<any | null>(null);
   const [isFiltroModalOpen, setIsFiltroModalOpen] = useState(false);
+
+  // Dívidas a fornecedores — não chegam como prop (só o total já aparecia
+  // noutros ecrãs); um relatório de prestação de contas de final de
+  // exercício tem de mostrar TODAS as dívidas pendentes, tanto as dos
+  // condóminos (quotas) como as dos fornecedores (faturas por pagar), nunca
+  // só o que já foi efetivamente recebido/pago em caixa.
+  const [dividasFornecedores, setDividasFornecedores] = useState<DividaFornecedor[]>([]);
+  useEffect(() => {
+    if (!predio?.id_predio) return;
+    fetchDividasFornecedoresFromSupabase(predio.id_predio).then(dados => { if (dados) setDividasFornecedores(dados); });
+  }, [predio?.id_predio]);
 
   const handleCompilarRelatorio = () => {
     setIsCompiling(true);
@@ -132,7 +170,7 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
       // Santander" num relatório já emitido para apresentação aos
       // condóminos.
       const despesasPorCategoria = agruparDespesasPorCategoria(despesasFiltradas);
-      const despesasPorFornecedor = agruparDespesasPorFornecedor(despesasFiltradas, fornecedores);
+      const despesasPorFornecedor = agruparDespesasPorFornecedor(despesasFiltradas, fornecedores, dividasFornecedores);
 
       // Pedido explícito: análise sempre por conta, nunca só um total
       // conjunto — cada conta bancária (tipo) mostra as suas próprias
@@ -156,10 +194,42 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
           despesas: Math.round(totalDespesasConta * 100) / 100,
           saldoPeriodo: Math.round((receitasConta - totalDespesasConta) * 100) / 100,
           despesasPorCategoria: agruparDespesasPorCategoria(despesasConta),
-          despesasPorFornecedor: agruparDespesasPorFornecedor(despesasConta, fornecedores),
+          despesasPorFornecedor: agruparDespesasPorFornecedor(despesasConta, fornecedores, dividasFornecedores),
           movimentos: movsConta
         };
       }).sort((a, b) => (b.isPrincipal ? 1 : 0) - (a.isPrincipal ? 1 : 0));
+
+      // Um relatório de prestação de contas de final de exercício tem de
+      // mostrar TODAS as dívidas pendentes à data, não só o que já foi
+      // efetivamente recebido/pago em caixa no período — pedido explícito do
+      // administrador. Quotas de condóminos usa a mesma função partilhada do
+      // Mapa de Pagamentos (getPendentesReaisDaFracao), para nunca mais
+      // mostrar um número diferente do mesmo dado noutro ecrã da aplicação.
+      // "À data de hoje", não limitado ao período do relatório, porque uma
+      // dívida antiga continua em dívida mesmo fora do período escolhido.
+      const predioFracoes = fracoes.filter(f => f.id_predio === predio.id_predio);
+      const predioAvisos = avisos.filter(a => a.id_predio === predio.id_predio);
+      const quotasPendentesPorFracao = predioFracoes.map(f => {
+        const pendentes = getPendentesReaisDaFracao(predioAvisos, f.id_fracao);
+        const valorPendente = pendentes.reduce((s, a) => s + (Number(a.valor) - (Number(a.valor_pago) || 0)), 0);
+        return { fracao_nome: f.fracao_nome, proprietario_nome: f.proprietario?.nome || "—", nMeses: pendentes.length, valorPendente: Math.round(valorPendente * 100) / 100 };
+      }).filter(f => f.valorPendente > 0.005).sort((a, b) => b.valorPendente - a.valorPendente);
+      const quotasPendentesTotal = Math.round(quotasPendentesPorFracao.reduce((s, f) => s + f.valorPendente, 0) * 100) / 100;
+
+      const dividasFornecedoresPendentesLista = dividasFornecedores
+        .filter(d => d.estado === "Pendente" || d.estado === "Paga Parcialmente")
+        .map(d => ({ fornecedor_nome: d.fornecedor_nome, descricao: d.descricao, valorPendente: Math.round(((Number(d.valor) || 0) - (Number(d.valor_pago) || 0)) * 100) / 100, estado: d.estado }))
+        .filter(d => d.valorPendente > 0.005)
+        .sort((a, b) => b.valorPendente - a.valorPendente);
+      const dividasFornecedoresTotal = Math.round(dividasFornecedoresPendentesLista.reduce((s, d) => s + d.valorPendente, 0) * 100) / 100;
+
+      // Posição Patrimonial = dinheiro real em contas + quotas a receber −
+      // dívidas a pagar a fornecedores. Distinto do "Resultado do Período"
+      // (que é só o fluxo de caixa do período escolhido) — este número
+      // responde a "quanto vale hoje o património do condomínio", incluindo
+      // o que ainda não entrou/saiu de caixa.
+      const saldoTotalContas = Math.round(contas.filter(c => c.id_predio === predio.id_predio).reduce((s, c) => s + (Number(c.saldo) || 0), 0) * 100) / 100;
+      const posicaoPatrimonial = Math.round((saldoTotalContas + quotasPendentesTotal - dividasFornecedoresTotal) * 100) / 100;
 
       const periodo = tipoRelatorio === "mensal" ? `${getMonthName(mesSelecionado)} de ${anoSelecionado}`
         : tipoRelatorio === "trimestral" ? `${trimestreSelecionado} de ${anoSelecionado}`
@@ -179,6 +249,12 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
         despesasPorCategoria,
         despesasPorFornecedor,
         porConta,
+        quotasPendentesPorFracao,
+        quotasPendentesTotal,
+        dividasFornecedoresPendentesLista,
+        dividasFornecedoresTotal,
+        saldoTotalContas,
+        posicaoPatrimonial,
         totalFracoes: fracoes.length
       });
 
@@ -499,10 +575,23 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
                         { heading: `Despesas por Categoria — ${c.banco}`, content: linhasOrdenadas(c.despesasPorCategoria) }
                       ]));
 
+                      const linhasQuotasPendentes = compiledReport.quotasPendentesPorFracao.length === 0
+                        ? "Nenhuma fração com quotas em dívida."
+                        : compiledReport.quotasPendentesPorFracao.map((f: any) => `Fração ${f.fracao_nome} — ${f.proprietario_nome} (${f.nMeses} mês(es)): ${formatCurrency(f.valorPendente)}`).join("\n");
+                      const linhasDividasFornecedores = compiledReport.dividasFornecedoresPendentesLista.length === 0
+                        ? "Nenhuma dívida a fornecedores pendente."
+                        : compiledReport.dividasFornecedoresPendentesLista.map((d: any) => `${d.fornecedor_nome} — ${d.descricao}${d.estado === "Paga Parcialmente" ? " (paga parcialmente)" : ""}: ${formatCurrency(d.valorPendente)}`).join("\n");
+
                       generateAndDownloadPdf(
                         compiledReport.titulo,
                         [
                           { heading: "Resumo Executivo Financeiro (Todas as Contas)", content: `Total de Receitas: ${formatCurrency(compiledReport.totalReceitas)}\nTotal de Despesas: ${formatCurrency(compiledReport.totalDespesas)}\nResultado Líquido Combinado do Período: ${formatCurrency(compiledReport.resultadoLiquido)}\n\nEste total combina TODAS as contas bancárias do condomínio — para o saldo real de cada conta, ver as partes seguintes, discriminadas por conta.` },
+                          {
+                            heading: `Situação Patrimonial & Dívidas Pendentes (à data de hoje, ${new Date().toLocaleDateString("pt-PT")})`,
+                            content: `Saldo em Contas (hoje): ${formatCurrency(compiledReport.saldoTotalContas)}\n+ Quotas de Condóminos a Receber: ${formatCurrency(compiledReport.quotasPendentesTotal)}\n− Dívidas a Fornecedores por Pagar: ${formatCurrency(compiledReport.dividasFornecedoresTotal)}\n= Posição Patrimonial: ${formatCurrency(compiledReport.posicaoPatrimonial)}`
+                          },
+                          { heading: "Quotas de Condóminos Pendentes (por fração)", content: linhasQuotasPendentes },
+                          { heading: "Dívidas a Fornecedores Pendentes", content: linhasDividasFornecedores },
                           ...seccoesPorConta,
                           { heading: "Recomendações", content: gerarRecomendacoes(compiledReport).map(r => `• ${r.texto}`).join("\n\n") }
                         ],
@@ -544,6 +633,66 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
                   <p className="text-[9px] mt-1 leading-tight">
                     {compiledReport.saldoPeriodo >= 0 ? "Resultado operacional líquido positivo." : "Balanço operacional deficitário."} Soma todas as contas — nunca compare este valor com o saldo bancário de uma única conta (ver discriminação por conta abaixo).
                   </p>
+                </div>
+              </div>
+
+              {/* SITUAÇÃO PATRIMONIAL & DÍVIDAS PENDENTES — pedido explícito:
+                  um relatório de prestação de contas de final de exercício
+                  tem de mostrar TODAS as dívidas pendentes à data de hoje
+                  (quotas de condóminos por cobrar E faturas de fornecedores
+                  por pagar), nunca só o que já foi efetivamente
+                  recebido/pago em caixa no período. */}
+              <div className="bg-amber-50/60 p-5 rounded-xl border border-amber-200 space-y-3">
+                <span className="text-[10px] font-bold text-amber-800 uppercase tracking-wider block border-b border-amber-200 pb-2">
+                  <i className="fa-solid fa-scale-balanced mr-1 text-amber-600"></i> Situação Patrimonial & Dívidas Pendentes (à data de hoje, {new Date().toLocaleDateString("pt-PT")})
+                </span>
+
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <div className="bg-white p-3 rounded-lg border border-slate-200">
+                    <p className="text-[8.5px] font-bold text-slate-600 uppercase">Saldo em Contas (hoje)</p>
+                    <p className="text-sm font-black text-slate-800 font-mono mt-0.5">{formatCurrency(compiledReport.saldoTotalContas)}</p>
+                  </div>
+                  <div className="bg-white p-3 rounded-lg border border-slate-200">
+                    <p className="text-[8.5px] font-bold text-emerald-700 uppercase">+ Quotas a Receber</p>
+                    <p className="text-sm font-black text-emerald-700 font-mono mt-0.5">{formatCurrency(compiledReport.quotasPendentesTotal)}</p>
+                  </div>
+                  <div className="bg-white p-3 rounded-lg border border-slate-200">
+                    <p className="text-[8.5px] font-bold text-red-700 uppercase">− Dívidas a Fornecedores</p>
+                    <p className="text-sm font-black text-red-700 font-mono mt-0.5">{formatCurrency(compiledReport.dividasFornecedoresTotal)}</p>
+                  </div>
+                  <div className={`p-3 rounded-lg border ${compiledReport.posicaoPatrimonial >= 0 ? "bg-blue-600 border-blue-700" : "bg-rose-600 border-rose-700"}`}>
+                    <p className="text-[8.5px] font-bold text-white/80 uppercase">= Posição Patrimonial</p>
+                    <p className="text-sm font-black text-white font-mono mt-0.5">{formatCurrency(compiledReport.posicaoPatrimonial)}</p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                  <div className="bg-white p-3 rounded-lg border border-slate-200 space-y-1.5">
+                    <p className="text-[9px] font-bold text-slate-700 uppercase tracking-wider">
+                      Quotas de Condóminos Pendentes ({compiledReport.quotasPendentesPorFracao.length} fração(ões))
+                    </p>
+                    {compiledReport.quotasPendentesPorFracao.length === 0 ? (
+                      <p className="text-[10.5px] text-emerald-700 py-1">Nenhuma fração com quotas em dívida.</p>
+                    ) : compiledReport.quotasPendentesPorFracao.map((f: any) => (
+                      <div key={f.fracao_nome} className="flex justify-between text-[10.5px] text-slate-700">
+                        <span className="truncate pr-2">Fração {f.fracao_nome} — {f.proprietario_nome} ({f.nMeses} mês(es))</span>
+                        <span className="font-mono font-bold shrink-0 text-red-700">{formatCurrency(f.valorPendente)}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="bg-white p-3 rounded-lg border border-slate-200 space-y-1.5">
+                    <p className="text-[9px] font-bold text-slate-700 uppercase tracking-wider">
+                      Dívidas a Fornecedores Pendentes ({compiledReport.dividasFornecedoresPendentesLista.length})
+                    </p>
+                    {compiledReport.dividasFornecedoresPendentesLista.length === 0 ? (
+                      <p className="text-[10.5px] text-emerald-700 py-1">Nenhuma dívida a fornecedores pendente.</p>
+                    ) : compiledReport.dividasFornecedoresPendentesLista.map((d: any, i: number) => (
+                      <div key={i} className="flex justify-between text-[10.5px] text-slate-700">
+                        <span className="truncate pr-2">{d.fornecedor_nome} — {d.descricao} {d.estado === "Paga Parcialmente" ? "(parcial)" : ""}</span>
+                        <span className="font-mono font-bold shrink-0 text-red-700">{formatCurrency(d.valorPendente)}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
 
