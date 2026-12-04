@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Predio, LoggedUser, Movimento, Fracao, Documento, Aviso, Conta } from "../types";
+import { Predio, LoggedUser, Movimento, Fracao, Documento, Aviso, Conta, Fornecedor } from "../types";
 import { generateAndDownloadPdf, exportarBalanceteMapaAnualXLS } from "../utils";
 import { FiltroRelatoriosPDFModal } from "./FiltroRelatoriosPDFModal";
 import { registarLogAuditoria } from "../lib/supabaseService";
@@ -11,10 +11,61 @@ interface GestaoRelatoriosProps {
   fracoes?: Fracao[];
   avisos?: Aviso[];
   contas?: Conta[];
+  fornecedores?: Fornecedor[];
   onAddDocumento?: (doc: Documento) => void;
 }
 
-export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes = [], avisos = [], contas = [], onAddDocumento }: GestaoRelatoriosProps) {
+// Várias categorias de despesa acabam lançadas com grafias diferentes para a
+// MESMA coisa (maiúsculas/minúsculas, singular/plural, acentos, ou até
+// palavras diferentes) — ex: "Limpeza" e "Limpezas", "Eletricidade" e
+// "eletricidade", "Comunicações" e "Telecomunicações", "Manutenção de
+// Elevadores" e "manutenção e conservação de elevadores". Isto fazia os
+// relatórios de prestação de contas mostrarem a mesma rubrica duplicada em 2
+// linhas diferentes, em vez de somada numa só — confirmado real num relatório
+// já emitido para apresentação aos condóminos. Agrupa por uma chave
+// normalizada (sem acentos, minúsculas, sem espaços a mais) e mostra sempre o
+// mesmo rótulo "oficial" para cada grupo conhecido; o que não estiver
+// mapeado mantém o texto original (só com os espaços a mais removidos).
+const NORMALIZACAO_CATEGORIAS: Record<string, string> = {
+  "limpeza": "Limpeza",
+  "limpezas": "Limpeza",
+  "eletricidade": "Eletricidade",
+  "comunicacoes": "Telecomunicações",
+  "telecomunicacoes": "Telecomunicações",
+  "manutencao de elevadores": "Manutenção de Elevadores",
+  "manutencao e conservacao de elevadores": "Manutenção de Elevadores",
+  "agua": "Água"
+};
+const chaveNormalizada = (s: string) => s.trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+const normalizarCategoria = (catOriginal: string): string => {
+  const original = (catOriginal || "Outro").trim();
+  return NORMALIZACAO_CATEGORIAS[chaveNormalizada(original)] || original;
+};
+
+// Agrupa despesas por rubrica (categoria normalizada) ou por fornecedor real
+// (nome, via id_fornecedor) — movimentos sem fornecedor associado ficam
+// visíveis à parte, nunca escondidos dentro de um total sem explicação.
+const agruparDespesasPorCategoria = (despesas: Movimento[]): Record<string, number> => {
+  const porCategoria: Record<string, number> = {};
+  despesas.forEach(m => {
+    const cat = normalizarCategoria(m.categoria);
+    porCategoria[cat] = Math.round(((porCategoria[cat] || 0) + m.valor) * 100) / 100;
+  });
+  return porCategoria;
+};
+const SEM_FORNECEDOR = "Sem Fornecedor Associado";
+const agruparDespesasPorFornecedor = (despesas: Movimento[], fornecedores: Fornecedor[]): Record<string, number> => {
+  const nomePorId: Record<string, string> = {};
+  fornecedores.forEach(f => { nomePorId[f.id_fornecedor] = f.nome.trim(); });
+  const porFornecedor: Record<string, number> = {};
+  despesas.forEach(m => {
+    const nome = (m.id_fornecedor && nomePorId[m.id_fornecedor]) || SEM_FORNECEDOR;
+    porFornecedor[nome] = Math.round(((porFornecedor[nome] || 0) + m.valor) * 100) / 100;
+  });
+  return porFornecedor;
+};
+
+export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes = [], avisos = [], contas = [], fornecedores = [], onAddDocumento }: GestaoRelatoriosProps) {
   const [isPublicando, setIsPublicando] = useState(false);
   const [tipoRelatorio, setTipoRelatorio] = useState<"mensal" | "trimestral" | "anual" | "acumulado">("acumulado");
   const hoje = new Date();
@@ -69,30 +120,46 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
       const totalReceitas = filtered.filter(m => m.tipo === "Receita").reduce((acc, curr) => acc + curr.valor, 0);
       const totalDespesas = filtered.filter(m => m.tipo === "Despesa").reduce((acc, curr) => acc + curr.valor, 0);
       const saldoPeriodo = totalReceitas - totalDespesas;
+      const despesasFiltradas = filtered.filter(m => m.tipo === "Despesa");
 
-      // Group by category
-      const despesasPorCategoria: { [cat: string]: number } = {};
-      filtered.filter(m => m.tipo === "Despesa").forEach(m => {
-        despesasPorCategoria[m.categoria] = (despesasPorCategoria[m.categoria] || 0) + m.valor;
-      });
+      // Combinado (todas as contas juntas) — já deduplicado por categoria,
+      // continua a existir para as Recomendações e a visão geral, mas a
+      // apresentação principal do relatório passa a ser SEMPRE por conta (ver
+      // porConta abaixo), nunca só este total: o "Resultado Líquido"
+      // combinado soma contas completamente diferentes (conta à ordem +
+      // poupança) e nunca vai bater certo com o saldo de nenhuma delas a
+      // solo — foi exactamente isso que gerou a dúvida "não bate com o
+      // Santander" num relatório já emitido para apresentação aos
+      // condóminos.
+      const despesasPorCategoria = agruparDespesasPorCategoria(despesasFiltradas);
+      const despesasPorFornecedor = agruparDespesasPorFornecedor(despesasFiltradas, fornecedores);
 
       // Pedido explícito: análise sempre por conta, nunca só um total
       // conjunto — cada conta bancária (tipo) mostra as suas próprias
-      // receitas/despesas/saldo reais do período, não a soma de todas.
+      // receitas/despesas/saldo reais do período, não a soma de todas, e
+      // agora também discriminadas por fornecedor/categoria (deduplicada)
+      // dentro de cada conta — "saldoAtual" é o saldo bancário REAL de hoje
+      // (de `contas`), sempre distinto de "saldoPeriodo" (o fluxo líquido só
+      // do período escolhido); nunca se espera que sejam o mesmo número.
       const porConta = contas.filter(c => c.id_predio === predio.id_predio).map(c => {
         const movsConta = filtered.filter(m => m.id_conta === c.id_conta);
+        const despesasConta = movsConta.filter(m => m.tipo === "Despesa");
         const receitasConta = movsConta.filter(m => m.tipo === "Receita").reduce((s, m) => s + m.valor, 0);
-        const despesasConta = movsConta.filter(m => m.tipo === "Despesa").reduce((s, m) => s + m.valor, 0);
+        const totalDespesasConta = despesasConta.reduce((s, m) => s + m.valor, 0);
         return {
           id_conta: c.id_conta,
           banco: c.banco,
           tipo: c.tipo,
+          isPrincipal: !!c.is_principal,
           saldoAtual: c.saldo,
           receitas: Math.round(receitasConta * 100) / 100,
-          despesas: Math.round(despesasConta * 100) / 100,
-          saldoPeriodo: Math.round((receitasConta - despesasConta) * 100) / 100
+          despesas: Math.round(totalDespesasConta * 100) / 100,
+          saldoPeriodo: Math.round((receitasConta - totalDespesasConta) * 100) / 100,
+          despesasPorCategoria: agruparDespesasPorCategoria(despesasConta),
+          despesasPorFornecedor: agruparDespesasPorFornecedor(despesasConta, fornecedores),
+          movimentos: movsConta
         };
-      });
+      }).sort((a, b) => (b.isPrincipal ? 1 : 0) - (a.isPrincipal ? 1 : 0));
 
       const periodo = tipoRelatorio === "mensal" ? `${getMonthName(mesSelecionado)} de ${anoSelecionado}`
         : tipoRelatorio === "trimestral" ? `${trimestreSelecionado} de ${anoSelecionado}`
@@ -110,6 +177,7 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
         saldoPeriodo,
         resultadoLiquido: saldoPeriodo,
         despesasPorCategoria,
+        despesasPorFornecedor,
         porConta,
         totalFracoes: fracoes.length
       });
@@ -177,9 +245,23 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
       const [catTop, valTop] = categoriasOrdenadas[0];
       const pctTop = (valTop / report.totalDespesas) * 100;
       if (pctTop >= 40) {
+        // Quando a categoria dominante é uma rubrica genérica ("Outro" e
+        // afins), identifica logo o fornecedor real por trás da maior fatia
+        // — sem isto, "a categoria 'Outro' concentra 66%" não dizia nada de
+        // concreto a quem lê o relatório (ex: condóminos em assembleia),
+        // obrigando a ir investigar os movimentos um a um.
+        const ehGenerica = /^outro(s)?$/i.test(catTop.trim());
+        let notaFornecedor = "";
+        if (ehGenerica) {
+          const fornecedoresOrdenados = (Object.entries(report.despesasPorFornecedor || {}) as [string, number][]).sort((a, b) => b[1] - a[1]);
+          const [fornTop, valFornTop] = fornecedoresOrdenados[0] || [];
+          if (fornTop && fornTop !== SEM_FORNECEDOR) {
+            notaFornecedor = ` Quase todo este valor (${formatCurrency(valFornTop)}) é de um único fornecedor, "${fornTop}" — considere corrigir a categoria desses movimentos em Movimentos (ex: para "Obras") para o relatório deixar de o mostrar como "${catTop}".`;
+          }
+        }
         recomendacoes.push({
           tipo: "info",
-          texto: `A categoria "${catTop}" concentra ${pctTop.toFixed(0)}% de todas as despesas do período (${formatCurrency(valTop)}). Avalie se este peso é esperado (ex: obra pontual) ou se vale a pena pedir orçamentos alternativos para reduzir este custo recorrente.`
+          texto: `A categoria "${catTop}" concentra ${pctTop.toFixed(0)}% de todas as despesas do período (${formatCurrency(valTop)}).${notaFornecedor} Avalie se este peso é esperado (ex: obra pontual) ou se vale a pena pedir orçamentos alternativos para reduzir este custo recorrente.`
         });
       }
     }
@@ -393,11 +475,35 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
                 <div className="flex space-x-2 no-print">
                   <button
                     onClick={() => {
+                      // Ordenado do maior para o menor valor — mais fácil de
+                      // ler numa apresentação de contas do que a ordem de
+                      // inserção no objeto.
+                      const linhasOrdenadas = (obj: Record<string, number>) =>
+                        Object.entries(obj).sort((a, b) => b[1] - a[1]).map(([nome, val]) => `${nome}: ${formatCurrency(val)}`).join("\n") || "Sem despesas registadas neste período.";
+
+                      // Cada conta bancária é uma parte própria e autónoma do
+                      // relatório — pedido explícito do administrador, para
+                      // nunca mais confundir o "Resultado Líquido" combinado
+                      // (soma de TODAS as contas) com o saldo de uma única
+                      // conta real (ex: Santander). "Saldo Atual Real" é o
+                      // saldo bancário de hoje; "Resultado do Período" é só o
+                      // fluxo (receitas−despesas) DESTE período — nunca se
+                      // espera que sejam o mesmo número, e o relatório deixa
+                      // isso explícito em vez de insinuar que deviam bater.
+                      const seccoesPorConta = (compiledReport.porConta || []).flatMap((c: any, idx: number) => ([
+                        {
+                          heading: `PARTE ${idx + 1} — ${c.isPrincipal ? "CONTA PRINCIPAL" : "CONTA POUPANÇA"}: ${c.banco}${c.tipo ? ` (${c.tipo})` : ""}`,
+                          content: `Saldo Atual Real da Conta (hoje): ${formatCurrency(c.saldoAtual)}\nReceitas do Período: ${formatCurrency(c.receitas)}\nDespesas do Período: ${formatCurrency(c.despesas)}\nResultado do Período (não é o saldo da conta — é só o fluxo deste período): ${formatCurrency(c.saldoPeriodo)}`
+                        },
+                        { heading: `Despesas por Fornecedor — ${c.banco}`, content: linhasOrdenadas(c.despesasPorFornecedor) },
+                        { heading: `Despesas por Categoria — ${c.banco}`, content: linhasOrdenadas(c.despesasPorCategoria) }
+                      ]));
+
                       generateAndDownloadPdf(
                         compiledReport.titulo,
                         [
-                          { heading: "Resumo Executivo Financeiro", content: `Total de Receitas: ${formatCurrency(compiledReport.totalReceitas)}\nTotal de Despesas: ${formatCurrency(compiledReport.totalDespesas)}\nResultado Líquido do Período: ${formatCurrency(compiledReport.resultadoLiquido)}` },
-                          { heading: "Despesas por Categoria", content: Object.entries(compiledReport.despesasPorCategoria).map(([cat, val]: any) => `${cat}: ${formatCurrency(val)}`).join("\n") || "Sem despesas registadas neste período." },
+                          { heading: "Resumo Executivo Financeiro (Todas as Contas)", content: `Total de Receitas: ${formatCurrency(compiledReport.totalReceitas)}\nTotal de Despesas: ${formatCurrency(compiledReport.totalDespesas)}\nResultado Líquido Combinado do Período: ${formatCurrency(compiledReport.resultadoLiquido)}\n\nEste total combina TODAS as contas bancárias do condomínio — para o saldo real de cada conta, ver as partes seguintes, discriminadas por conta.` },
+                          ...seccoesPorConta,
                           { heading: "Recomendações", content: gerarRecomendacoes(compiledReport).map(r => `• ${r.texto}`).join("\n\n") }
                         ],
                         `Relatorio_Financeiro_${predio.nome.replace(/\s+/g, '_')}.pdf`,
@@ -433,29 +539,45 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
                 </div>
 
                 <div className={`p-4 rounded-xl border ${compiledReport.saldoPeriodo >= 0 ? "bg-blue-50/50 border-blue-100 text-blue-950" : "bg-rose-50 border-rose-100 text-rose-950"}`}>
-                  <span className="text-[9px] font-bold uppercase tracking-wider">Saldo do Período</span>
+                  <span className="text-[9px] font-bold uppercase tracking-wider">Saldo do Período (Todas as Contas)</span>
                   <h3 className="text-base font-black font-mono mt-1">{formatCurrency(compiledReport.saldoPeriodo)}</h3>
-                  <p className="text-[9px] mt-1 leading-tight">{compiledReport.saldoPeriodo >= 0 ? "Resultado operacional líquido positivo." : "Balanço operacional deficitário."}</p>
+                  <p className="text-[9px] mt-1 leading-tight">
+                    {compiledReport.saldoPeriodo >= 0 ? "Resultado operacional líquido positivo." : "Balanço operacional deficitário."} Soma todas as contas — nunca compare este valor com o saldo bancário de uma única conta (ver discriminação por conta abaixo).
+                  </p>
                 </div>
               </div>
 
               {/* FINANCIAL SUMMARY BY ACCOUNT — pedido explícito: nunca só
-                  um total conjunto, sempre discriminado por conta. */}
+                  um total conjunto, sempre discriminado por conta, cada uma
+                  como uma "parte" própria do relatório (Parte 1 = conta
+                  principal, Parte 2 = conta poupança, etc.), com o saldo
+                  bancário REAL de hoje sempre visível ao lado do fluxo do
+                  período — nunca se espera que sejam o mesmo número; o
+                  "Resultado Líquido" combinado acima soma as duas contas
+                  juntas, por isso nunca bate com o saldo de nenhuma delas a
+                  solo (ex: Santander). */}
               <div className="bg-slate-50 p-5 rounded-xl border border-slate-200 space-y-3">
                 <span className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block border-b border-slate-200 pb-2">
-                  <i className="fa-solid fa-building-columns mr-1 text-indigo-500"></i> Receitas e Despesas por Conta Bancária
+                  <i className="fa-solid fa-building-columns mr-1 text-indigo-500"></i> Discriminação por Conta Bancária (cada conta é uma parte própria do relatório)
                 </span>
                 {(!compiledReport.porConta || compiledReport.porConta.length === 0) ? (
                   <p className="text-xs text-slate-600 py-2 text-center">Nenhuma conta bancária registada.</p>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-                    {compiledReport.porConta.map((c: any) => (
-                      <div key={c.id_conta} className="bg-white p-3.5 rounded-xl border border-slate-200 space-y-2">
+                    {compiledReport.porConta.map((c: any, idx: number) => (
+                      <div key={c.id_conta} className="bg-white p-3.5 rounded-xl border border-slate-200 space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
                           <div className="min-w-0">
-                            <p className="text-xs font-black text-slate-800 truncate">{c.banco}</p>
-                            <p className="text-[10px] text-slate-600 truncate">{c.tipo} • Saldo atual {formatCurrency(c.saldoAtual)}</p>
+                            <span className="text-[8px] font-black uppercase tracking-wider text-indigo-600 bg-indigo-50 border border-indigo-200 rounded-full px-1.5 py-0.5">
+                              Parte {idx + 1} — {c.isPrincipal ? "Conta Principal" : "Conta Poupança"}
+                            </span>
+                            <p className="text-xs font-black text-slate-800 truncate mt-1">{c.banco}</p>
+                            <p className="text-[10px] text-slate-600 truncate">{c.tipo}</p>
                           </div>
+                        </div>
+                        <div className="bg-slate-50 rounded-lg p-2 flex justify-between items-center">
+                          <span className="text-[9px] font-bold text-slate-600 uppercase">Saldo Atual Real (hoje)</span>
+                          <span className="text-xs font-black text-slate-800 font-mono">{formatCurrency(c.saldoAtual)}</span>
                         </div>
                         <div className="grid grid-cols-3 gap-2 text-center">
                           <div className="bg-emerald-50/60 p-1.5 rounded-lg">
@@ -467,10 +589,21 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
                             <p className="text-[11px] font-bold text-red-600">{formatCurrency(c.despesas)}</p>
                           </div>
                           <div className={`p-1.5 rounded-lg ${c.saldoPeriodo >= 0 ? "bg-blue-50/60" : "bg-rose-50"}`}>
-                            <p className="text-[8.5px] font-bold uppercase text-slate-700">Saldo</p>
+                            <p className="text-[8.5px] font-bold uppercase text-slate-700">Result. Período</p>
                             <p className={`text-[11px] font-bold ${c.saldoPeriodo >= 0 ? "text-blue-600" : "text-rose-600"}`}>{formatCurrency(c.saldoPeriodo)}</p>
                           </div>
                         </div>
+                        {Object.keys(c.despesasPorFornecedor || {}).length > 0 && (
+                          <div className="pt-1.5 border-t border-slate-100 space-y-1">
+                            <span className="text-[8.5px] font-bold text-slate-600 uppercase tracking-wider">Despesas por Fornecedor</span>
+                            {Object.entries(c.despesasPorFornecedor as Record<string, number>).sort((a, b) => b[1] - a[1]).map(([nome, val]) => (
+                              <div key={nome} className="flex justify-between text-[10.5px] text-slate-700">
+                                <span className="truncate pr-2">{nome}</span>
+                                <span className="font-mono font-bold shrink-0">{formatCurrency(val)}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>

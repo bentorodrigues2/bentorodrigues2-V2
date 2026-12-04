@@ -3011,6 +3011,7 @@ export default function App() {
               fracoes={fracoes}
               avisos={avisos}
               contas={contas}
+              fornecedores={fornecedores}
               onAddDocumento={handleAddDocumento}
             />
           )}
