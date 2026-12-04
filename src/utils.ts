@@ -499,11 +499,17 @@ export async function exportToXLS(filename: string, headers: string[], rows: str
   }
 }
 
-export function generateAndDownloadPdf(
+export async function generateAndDownloadPdf(
   title: string,
   sections: { heading?: string; content: string | string[] }[],
   fileName: string,
-  metadata?: { label: string; value: string }[]
+  metadata?: { label: string; value: string }[],
+  // Bloco opcional de identificação da Administração + assinatura digital no
+  // final do relatório — mesmo padrão (hash de verificação + imagem de
+  // predio.patrimonio.assinatura_admin_base64, ou traço em branco) já usado
+  // em generateDynamicReportPDF, recibos e correspondência. Opcional para
+  // não alterar o comportamento dos outros chamadores desta função genérica.
+  assinatura?: { predio: any; administradorNome?: string }
 ) {
   try {
     const doc = new jsPDF({
@@ -576,6 +582,62 @@ export function generateAndDownloadPdf(
         y += (lines.length * 4.2) + 2;
       }
       y += 4;
+    }
+
+    // Bloco de identificação da Administração + assinatura digital (opcional)
+    if (assinatura?.predio) {
+      if (y > 250) {
+        doc.addPage();
+        addPdfWatermark(doc);
+        y = 20;
+      }
+      const timestampEmissao = new Date();
+      const hashBuffer = await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(`${assinatura.predio?.nome || ""}|${title}|${fileName}|${timestampEmissao.toISOString()}`)
+      );
+      const codigoVerificacao = Array.from(new Uint8Array(hashBuffer)).map(b => b.toString(16).padStart(2, "0")).join("").slice(0, 16).toUpperCase();
+      const administradorNome = assinatura.administradorNome || "Administrador do Condomínio";
+
+      doc.setDrawColor(203, 213, 225);
+      doc.rect(14, y, 182, 23, "S");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7);
+      doc.setTextColor(100, 116, 139);
+      doc.text("EMISSÃO OFICIAL DA ADMINISTRAÇÃO DO CONDOMÍNIO", 18, y + 4.5);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(6.5);
+      doc.text(`Plataforma CondoManager AI — Edifício ${assinatura.predio?.nome || ""}`, 18, y + 9);
+      doc.text(`Emitido em: ${timestampEmissao.toLocaleString("pt-PT")}`, 18, y + 13.5);
+      doc.setFont("helvetica", "bold");
+      doc.text(`Código de Verificação: ${codigoVerificacao}`, 18, y + 18.5);
+
+      doc.setFont("helvetica", "bold");
+      doc.text("ASSINATURA DA ADMINISTRAÇÃO", 130, y + 4.5);
+
+      const assinaturaAdminBase64 = (assinatura.predio?.patrimonio as any)?.assinatura_admin_base64;
+      let assinaturaDesenhada = false;
+      if (assinaturaAdminBase64 && String(assinaturaAdminBase64).startsWith("data:image")) {
+        try {
+          doc.addImage(assinaturaAdminBase64, "PNG", 130, y + 6, 45, 11);
+          assinaturaDesenhada = true;
+        } catch (e) {
+          console.warn("Não foi possível incluir a assinatura digital no relatório:", e);
+        }
+      }
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(6.5);
+      if (!assinaturaDesenhada) {
+        doc.setFont("helvetica", "italic");
+        doc.text("__________________________________", 130, y + 15.5);
+      } else {
+        doc.setDrawColor(203, 213, 225);
+        doc.line(130, y + 18, 175, y + 18);
+      }
+      doc.setFont("helvetica", "normal");
+      doc.text(administradorNome, 130, y + 20.5);
+
+      y += 28;
     }
 
     // Footer

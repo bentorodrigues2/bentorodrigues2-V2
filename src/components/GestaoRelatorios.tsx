@@ -596,7 +596,8 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
                           { heading: "Recomendações", content: gerarRecomendacoes(compiledReport).map(r => `• ${r.texto}`).join("\n\n") }
                         ],
                         `Relatorio_Financeiro_${predio.nome.replace(/\s+/g, '_')}.pdf`,
-                        [{ label: "Edifício", value: predio.nome }, { label: "Período", value: compiledReport.periodo }]
+                        [{ label: "Edifício", value: predio.nome }, { label: "Período", value: compiledReport.periodo }],
+                        { predio, administradorNome: loggedUser.nome || "Administrador do Condomínio" }
                       );
                     }}
                     className="bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 font-bold text-[10px] px-3 py-1.5 rounded-lg transition-colors cursor-pointer flex items-center gap-1.5"
@@ -857,6 +858,32 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
                       ))}
                     </tbody>
                   </table>
+                </div>
+              </div>
+
+              {/* Identificação da Administração & Assinatura Digital — pedido
+                  explícito do administrador, para o relatório de
+                  apresentação de contas terminar sempre a identificar quem o
+                  emite, com a mesma assinatura (predio.patrimonio.assinatura_admin_base64)
+                  já usada em recibos, convocatórias e cartas oficiais. */}
+              <div className="border-t-2 border-emerald-600 pt-4 flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <span className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block mb-1">
+                    <i className="fa-solid fa-stamp mr-1 text-emerald-600"></i> Emissão Oficial da Administração do Condomínio
+                  </span>
+                  <p className="text-[11px] text-slate-600">Plataforma CondoManager AI — Edifício {predio?.nome || predio?.morada_linha1}</p>
+                  <p className="text-[11px] text-slate-600">Emitido em: {new Date().toLocaleString("pt-PT")}</p>
+                </div>
+                <div className="text-center">
+                  <span className="text-[10px] font-bold text-slate-600 uppercase tracking-wider block mb-1">Assinatura da Administração</span>
+                  {(predio?.patrimonio as any)?.assinatura_admin_base64 ? (
+                    <img src={(predio.patrimonio as any).assinatura_admin_base64} alt="Assinatura digital da administração" className="h-10 mx-auto mix-blend-multiply" />
+                  ) : (
+                    <div className="h-10 flex items-center justify-center text-[10px] text-slate-400 italic px-2">Assinatura digital não configurada</div>
+                  )}
+                  <div className="w-44 border-t border-slate-300 mt-1 pt-1">
+                    <span className="text-[11px] font-semibold text-slate-700">{loggedUser.nome || "Administrador do Condomínio"}</span>
+                  </div>
                 </div>
               </div>
 
