@@ -73,6 +73,30 @@ const extrairNomeDaDescricaoPagamento = (descricao: string): string | null => {
   const m = /^Pagamento a ([^—-]+)[—-]/i.exec((descricao || "").trim());
   return m ? m[1].trim() : null;
 };
+// Receitas de "Quotas" misturam, na mesma categoria em bruto, as quotas
+// ordinárias (Gestão Corrente) e as extraordinárias que financiam obras
+// (Conta Poupança/Obras) — são contas bancárias diferentes por desenho da
+// aplicação (nunca a mesma conta recebe os dois tipos), por isso o rótulo
+// amigável usa o tipo da conta para distinguir, em vez de inventar uma
+// categoria nova nos movimentos. "Recuperação de Dívida de Exercícios
+// Anteriores" já vem com esse nome explícito da categoria, sem precisar de
+// tradução — pedido explícito do administrador para deixar de ficar
+// escondida dentro do total de Receitas sem discriminação.
+const labelReceitaCategoria = (categoria: string, isPrincipal: boolean): string => {
+  const cat = (categoria || "Outro").trim();
+  if (cat === "Quotas") {
+    return isPrincipal ? "Quotas Ordinárias (Jan-Dez)" : "Quotas Extraordinárias (Obras)";
+  }
+  return cat;
+};
+const agruparReceitasPorCategoria = (receitas: Movimento[], isPrincipal: boolean): Record<string, number> => {
+  const porCategoria: Record<string, number> = {};
+  receitas.forEach(m => {
+    const label = labelReceitaCategoria(m.categoria, isPrincipal);
+    porCategoria[label] = Math.round(((porCategoria[label] || 0) + m.valor) * 100) / 100;
+  });
+  return porCategoria;
+};
 const agruparDespesasPorFornecedor = (despesas: Movimento[], fornecedores: Fornecedor[], dividas: DividaFornecedor[]): Record<string, number> => {
   const nomePorId: Record<string, string> = {};
   fornecedores.forEach(f => { nomePorId[f.id_fornecedor] = f.nome.trim(); });
@@ -182,7 +206,8 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
       const porConta = contas.filter(c => c.id_predio === predio.id_predio).map(c => {
         const movsConta = filtered.filter(m => m.id_conta === c.id_conta);
         const despesasConta = movsConta.filter(m => m.tipo === "Despesa");
-        const receitasConta = movsConta.filter(m => m.tipo === "Receita").reduce((s, m) => s + m.valor, 0);
+        const receitasContaMovs = movsConta.filter(m => m.tipo === "Receita");
+        const receitasConta = receitasContaMovs.reduce((s, m) => s + m.valor, 0);
         const totalDespesasConta = despesasConta.reduce((s, m) => s + m.valor, 0);
         return {
           id_conta: c.id_conta,
@@ -193,6 +218,7 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
           receitas: Math.round(receitasConta * 100) / 100,
           despesas: Math.round(totalDespesasConta * 100) / 100,
           saldoPeriodo: Math.round((receitasConta - totalDespesasConta) * 100) / 100,
+          receitasPorCategoria: agruparReceitasPorCategoria(receitasContaMovs, !!c.is_principal),
           despesasPorCategoria: agruparDespesasPorCategoria(despesasConta),
           despesasPorFornecedor: agruparDespesasPorFornecedor(despesasConta, fornecedores, dividasFornecedores),
           movimentos: movsConta
@@ -571,6 +597,7 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
                           heading: `PARTE ${idx + 1} — ${c.isPrincipal ? "CONTA PRINCIPAL" : "CONTA POUPANÇA"}: ${c.banco}${c.tipo ? ` (${c.tipo})` : ""}`,
                           content: `Saldo Atual Real da Conta (hoje): ${formatCurrency(c.saldoAtual)}\nReceitas do Período: ${formatCurrency(c.receitas)}\nDespesas do Período: ${formatCurrency(c.despesas)}\nResultado do Período (não é o saldo da conta — é só o fluxo deste período): ${formatCurrency(c.saldoPeriodo)}`
                         },
+                        { heading: `Receitas por Categoria — ${c.banco}`, content: linhasOrdenadas(c.receitasPorCategoria) },
                         { heading: `Despesas por Fornecedor — ${c.banco}`, content: linhasOrdenadas(c.despesasPorFornecedor) },
                         { heading: `Despesas por Categoria — ${c.banco}`, content: linhasOrdenadas(c.despesasPorCategoria) }
                       ]));
@@ -743,6 +770,17 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
                             <p className={`text-[11px] font-bold ${c.saldoPeriodo >= 0 ? "text-blue-600" : "text-rose-600"}`}>{formatCurrency(c.saldoPeriodo)}</p>
                           </div>
                         </div>
+                        {Object.keys(c.receitasPorCategoria || {}).length > 0 && (
+                          <div className="pt-1.5 border-t border-slate-100 space-y-1">
+                            <span className="text-[8.5px] font-bold text-slate-600 uppercase tracking-wider">Receitas por Categoria</span>
+                            {Object.entries(c.receitasPorCategoria as Record<string, number>).sort((a, b) => b[1] - a[1]).map(([nome, val]) => (
+                              <div key={nome} className="flex justify-between text-[10.5px] text-slate-700">
+                                <span className="truncate pr-2">{nome}</span>
+                                <span className="font-mono font-bold shrink-0 text-emerald-700">{formatCurrency(val)}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                         {Object.keys(c.despesasPorFornecedor || {}).length > 0 && (
                           <div className="pt-1.5 border-t border-slate-100 space-y-1">
                             <span className="text-[8.5px] font-bold text-slate-600 uppercase tracking-wider">Despesas por Fornecedor</span>
