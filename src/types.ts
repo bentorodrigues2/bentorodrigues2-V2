@@ -119,6 +119,33 @@ export interface RevisaoOrcamento {
   created_at?: string;
 }
 
+// Rubrica individual de despesa fixa dentro de um orçamento previsional (ver
+// OrcamentoPrevisional) — ex: {categoria: "Elevadores (contrato)", valor_anual: 1600}.
+export interface RubricaDespesaPrevista {
+  categoria: string;
+  valor_anual: number;
+}
+
+// Orçamento previsional de um exercício futuro — o "rascunho justificativo"
+// que antecede a RevisaoOrcamento formal: discrimina a receita prevista
+// (quota + FCR), as despesas fixas previstas rubrica a rubrica, o fundo de
+// maneio para despesas variáveis/esporádicas e o FCR previsto, para
+// apresentar aos condóminos em assembleia antes de aprovar o valor final.
+export interface OrcamentoPrevisional {
+  id_orcamento: string;
+  id_predio: string;
+  ano_exercicio: number;
+  receita_prevista: number;
+  despesas_fixas: RubricaDespesaPrevista[];
+  fundo_maneio_previsto: number;
+  fcr_previsto: number;
+  percentagem_fcr: number;
+  observacoes?: string;
+  estado: "rascunho" | "aprovado_assembleia";
+  id_reuniao_ata?: string;
+  created_at?: string;
+}
+
 // Referência de contrato/cliente com este fornecedor (ex: "Número da ADC" de
 // um débito direto de eletricidade/água/gás) — necessário para cruzar
 // automaticamente movimentos bancários com o fornecedor certo quando o IBAN

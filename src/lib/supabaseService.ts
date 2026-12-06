@@ -13,6 +13,7 @@ import {
   DividaFornecedor,
   PagamentoDivida,
   RevisaoOrcamento,
+  OrcamentoPrevisional,
   Movimento,
   Aviso, 
   Reuniao,
@@ -2149,6 +2150,57 @@ export function orcamentoVigente(revisoes: RevisaoOrcamento[], dataRef: Date = n
   const hojeISO = dataRef.toISOString().split("T")[0];
   const vigentes = revisoes.filter(r => r.data_vigencia <= hojeISO).sort((a, b) => b.data_vigencia.localeCompare(a.data_vigencia));
   return vigentes[0] || null;
+}
+
+// ============================================================================
+// ORÇAMENTOS PREVISIONAIS (rascunho justificativo do próximo exercício)
+// ============================================================================
+export async function fetchOrcamentosPrevisionaisFromSupabase(idPredio?: string): Promise<OrcamentoPrevisional[] | null> {
+  if (!isSupabaseConfigured()) return null;
+  try {
+    const data = await dbSelect("orcamentos_previsionais", {
+      filtros: idPredio ? [["id_predio", "eq", idPredio]] : undefined,
+      order: { coluna: "ano_exercicio", asc: false }
+    });
+    if (!data) return null;
+    return data.map((row: any) => ({
+      id_orcamento: row.id_orcamento,
+      id_predio: row.id_predio,
+      ano_exercicio: Number(row.ano_exercicio) || 0,
+      receita_prevista: Number(row.receita_prevista) || 0,
+      despesas_fixas: Array.isArray(row.despesas_fixas) ? row.despesas_fixas : [],
+      fundo_maneio_previsto: Number(row.fundo_maneio_previsto) || 0,
+      fcr_previsto: Number(row.fcr_previsto) || 0,
+      percentagem_fcr: Number(row.percentagem_fcr) || 10,
+      observacoes: row.observacoes || undefined,
+      estado: row.estado === "aprovado_assembleia" ? "aprovado_assembleia" : "rascunho",
+      id_reuniao_ata: row.id_reuniao_ata || undefined,
+      created_at: row.created_at || undefined
+    }));
+  } catch (err) {
+    return null;
+  }
+}
+
+export async function saveOrcamentoPrevisionalToSupabase(orcamento: OrcamentoPrevisional): Promise<boolean> {
+  if (!isSupabaseConfigured()) return false;
+  return dbUpsert("orcamentos_previsionais", {
+    id_orcamento: orcamento.id_orcamento,
+    id_predio: orcamento.id_predio,
+    ano_exercicio: orcamento.ano_exercicio,
+    receita_prevista: orcamento.receita_prevista,
+    despesas_fixas: orcamento.despesas_fixas,
+    fundo_maneio_previsto: orcamento.fundo_maneio_previsto,
+    fcr_previsto: orcamento.fcr_previsto,
+    percentagem_fcr: orcamento.percentagem_fcr,
+    observacoes: orcamento.observacoes || null,
+    estado: orcamento.estado,
+    id_reuniao_ata: orcamento.id_reuniao_ata || null
+  });
+}
+
+export async function deleteOrcamentoPrevisionalFromSupabase(idOrcamento: string): Promise<boolean> {
+  return dbDelete("orcamentos_previsionais", [["id_orcamento", "eq", idOrcamento]]);
 }
 
 // ============================================================================

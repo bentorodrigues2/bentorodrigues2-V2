@@ -12,10 +12,10 @@ import {
   FileSignature,
   HardHat
 } from "lucide-react";
-import { Predio, Fracao, Aviso, LoggedUser, Documento, RevisaoOrcamento, Conta, Movimento, Reuniao } from "../types";
+import { Predio, Fracao, Aviso, LoggedUser, Documento, RevisaoOrcamento, OrcamentoPrevisional, RubricaDespesaPrevista, Conta, Movimento, Reuniao } from "../types";
 import type { ObraExtraordinaria } from "./GestaoManutencaoIntervencoes";
 import { jsPDF } from "jspdf";
-import { formatDatePT, formatQuotaReceiptNumber, parseValorMonetario, escolherIbanContaPorTipo, gerarReferenciaBR23E, exportarBalanceteMapaAnualXLS, exportToXLS, calcularRatesPredio, calcularQuotaOrdinariaFracao, isLojaExterior } from "../utils";
+import { formatDatePT, formatQuotaReceiptNumber, parseValorMonetario, escolherIbanContaPorTipo, gerarReferenciaBR23E, exportarBalanceteMapaAnualXLS, exportToXLS, calcularRatesPredio, calcularQuotaOrdinariaFracao, isLojaExterior, generateAndDownloadPdf, mesReferenciaAviso, ehDividaAvulsaAnterior } from "../utils";
 import { downloadOfficialReceiptPDF } from "../utils/receiptGenerator";
 import { MoneyInput } from "./MoneyInput";
 import { AccordionSection } from "./AccordionSection";
@@ -36,6 +36,8 @@ import {
   saveRevisaoOrcamentoToSupabase,
   deleteRevisaoOrcamentoFromSupabase,
   orcamentoVigente,
+  fetchOrcamentosPrevisionaisFromSupabase,
+  saveOrcamentoPrevisionalToSupabase,
   saveConfiguracaoQuotasToSupabase,
   fetchObrasExtraFromSupabase
 } from "../lib/supabaseService";
@@ -141,6 +143,202 @@ export function GestaoQuotasOrcamento({
   }, [predio.id_predio]);
 
   const revisaoEmVigor = orcamentoVigente(revisoesOrcamento);
+
+  // ORÇAMENTO PREVISIONAL — rascunho justificativo do próximo exercício
+  // (despesas fixas previstas + fundo de maneio + FCR), que antecede a
+  // Adenda/Revisão formal acima. Pedido explícito do administrador: "temos
+  // de ter um relatório das previsões de despesas fixas, fundo maneio,
+  // receitas etc" para justificar aos condóminos o valor do orçamento anual
+  // antes da assembleia — não é gerado por IA, é 100% determinístico a
+  // partir de valores reais confirmados pelo próprio administrador.
+  const [orcamentosPrevisionais, setOrcamentosPrevisionais] = useState<OrcamentoPrevisional[]>([]);
+  const [opAnoExercicio, setOpAnoExercicio] = useState(() => String(new Date().getFullYear() + 1));
+  const [opReceitaPrevista, setOpReceitaPrevista] = useState("");
+  const [opDespesasFixas, setOpDespesasFixas] = useState<RubricaDespesaPrevista[]>([
+    { categoria: "Elevadores (contrato de manutenção)", valor_anual: 1600 },
+    { categoria: "Eletricidade (partes comuns)", valor_anual: 1380 },
+    { categoria: "Comunicações (NOWO)", valor_anual: 95.88 },
+    { categoria: "Limpezas", valor_anual: 1080 },
+    { categoria: "Despesas Bancárias", valor_anual: 84 },
+    { categoria: "Manutenção de Extintores", valor_anual: 12.30 }
+  ]);
+  const [opFundoManeio, setOpFundoManeio] = useState("1000");
+  const [opObservacoes, setOpObservacoes] = useState("");
+  const [opAtaId, setOpAtaId] = useState("");
+  const [opAGravar, setOpAGravar] = useState(false);
+
+  useEffect(() => {
+    fetchOrcamentosPrevisionaisFromSupabase(predio.id_predio).then(r => setOrcamentosPrevisionais(r || []));
+  }, [predio.id_predio]);
+
+  const opExistente = orcamentosPrevisionais.find(o => String(o.ano_exercicio) === opAnoExercicio) || null;
+
+  // Carrega o rascunho já guardado para o ano escolhido, se existir.
+  useEffect(() => {
+    if (!opExistente) return;
+    setOpReceitaPrevista(String(opExistente.receita_prevista));
+    if (opExistente.despesas_fixas.length > 0) setOpDespesasFixas(opExistente.despesas_fixas);
+    setOpFundoManeio(String(opExistente.fundo_maneio_previsto));
+    setOpObservacoes(opExistente.observacoes || "");
+    setOpAtaId(opExistente.id_reuniao_ata || "");
+  }, [opExistente?.id_orcamento]);
+
+  // Sugestão de Receita Prevista = soma real das quotas (Ordinária + FCR) de
+  // todas as frações no mês mais recente já emitido, × 12 — a mesma lógica
+  // de "quota realmente em vigor" do Mapa de Pagamentos (FinanceiroAvancado),
+  // em vez de recalcular pela fórmula de permilagem (que pode já não bater
+  // certo com correções individuais aplicadas fração a fração).
+  const receitaPrevistaSugerida = useMemo(() => {
+    const porFracaoMes: Record<string, { soma: number; ts: number }> = {};
+    avisos.forEach(a => {
+      if (a.id_predio !== predio.id_predio) return;
+      if (ehDividaAvulsaAnterior(a)) return;
+      if (String(a.tipo || "").includes("Extraordinária")) return;
+      const dRef = mesReferenciaAviso(a);
+      if (isNaN(dRef.getTime())) return;
+      const chave = `${a.id_fracao}|${dRef.getFullYear()}-${dRef.getMonth()}`;
+      const existente = porFracaoMes[chave];
+      if (!existente) porFracaoMes[chave] = { soma: Number(a.valor || 0), ts: dRef.getTime() };
+      else existente.soma += Number(a.valor || 0);
+    });
+    const maisRecentePorFracao: Record<string, { valor: number; ts: number }> = {};
+    Object.entries(porFracaoMes).forEach(([chave, info]) => {
+      const idFracao = chave.split("|")[0];
+      if (!maisRecentePorFracao[idFracao] || info.ts > maisRecentePorFracao[idFracao].ts) {
+        maisRecentePorFracao[idFracao] = { valor: Math.round(info.soma * 100) / 100, ts: info.ts };
+      }
+    });
+    const somaMensal = Object.values(maisRecentePorFracao).reduce((s, v) => s + v.valor, 0);
+    return Math.round(somaMensal * 12 * 100) / 100;
+  }, [avisos, predio.id_predio]);
+
+  useEffect(() => {
+    if (!opExistente && !opReceitaPrevista && receitaPrevistaSugerida > 0) {
+      setOpReceitaPrevista(String(receitaPrevistaSugerida));
+    }
+  }, [opExistente, receitaPrevistaSugerida]);
+
+  const opReceitaPrevistaNum = parseValorMonetario(opReceitaPrevista) || 0;
+  const opFundoManeioNum = parseValorMonetario(opFundoManeio) || 0;
+  const opTotalDespesasFixas = Math.round(opDespesasFixas.reduce((s, r) => s + (Number(r.valor_anual) || 0), 0) * 100) / 100;
+  const opFcrPrevisto = Math.round(opReceitaPrevistaNum * 0.1 * 100) / 100;
+  const opQuotaOrdinariaDisponivel = Math.round((opReceitaPrevistaNum - opFcrPrevisto) * 100) / 100;
+  const opTotalDespesasPrevistas = Math.round((opTotalDespesasFixas + opFundoManeioNum) * 100) / 100;
+  const opSaldoPrevisto = Math.round((opQuotaOrdinariaDisponivel - opTotalDespesasPrevistas) * 100) / 100;
+
+  const handleAlterarRubricaOp = (idx: number, campo: "categoria" | "valor_anual", valor: string) => {
+    setOpDespesasFixas(prev => prev.map((r, i) => i === idx ? { ...r, [campo]: campo === "valor_anual" ? (parseValorMonetario(valor) || 0) : valor } : r));
+  };
+  const handleAdicionarRubricaOp = () => setOpDespesasFixas(prev => [...prev, { categoria: "", valor_anual: 0 }]);
+  const handleRemoverRubricaOp = (idx: number) => setOpDespesasFixas(prev => prev.filter((_, i) => i !== idx));
+
+  const handleGravarOrcamentoPrevisional = async (estadoFinal: "rascunho" | "aprovado_assembleia") => {
+    if (!opReceitaPrevista || opReceitaPrevistaNum <= 0) return alert("Indique a Receita Prevista (Quota + Fundo de Reserva).");
+    if (estadoFinal === "aprovado_assembleia" && !opAtaId) return alert("Escolhe a Ata da assembleia para aprovar este orçamento.");
+    setOpAGravar(true);
+    const anoNum = Number(opAnoExercicio) || new Date().getFullYear() + 1;
+    const idOrcamento = opExistente?.id_orcamento || "orc-prev-" + Date.now();
+    const novo: OrcamentoPrevisional = {
+      id_orcamento: idOrcamento,
+      id_predio: predio.id_predio,
+      ano_exercicio: anoNum,
+      receita_prevista: opReceitaPrevistaNum,
+      despesas_fixas: opDespesasFixas.filter(r => r.categoria.trim() && r.valor_anual > 0),
+      fundo_maneio_previsto: opFundoManeioNum,
+      fcr_previsto: opFcrPrevisto,
+      percentagem_fcr: 10,
+      observacoes: opObservacoes || undefined,
+      estado: estadoFinal,
+      id_reuniao_ata: opAtaId || undefined
+    };
+    const ok = await saveOrcamentoPrevisionalToSupabase(novo);
+    if (!ok) {
+      setOpAGravar(false);
+      return alert("❌ Não foi possível gravar o orçamento previsional no Supabase.");
+    }
+    setOrcamentosPrevisionais(prev => prev.some(o => o.id_orcamento === idOrcamento) ? prev.map(o => o.id_orcamento === idOrcamento ? novo : o) : [...prev, novo]);
+    registarLogAuditoria(
+      "Financeira",
+      estadoFinal === "aprovado_assembleia" ? "Aprovou o orçamento previsional em assembleia" : "Gravou um rascunho de orçamento previsional",
+      predio.id_predio,
+      loggedUser,
+      `Exercício ${anoNum}: receita prevista ${novo.receita_prevista.toFixed(2)} €`
+    );
+
+    if (estadoFinal === "aprovado_assembleia") {
+      const dataVigenciaAlvo = `${anoNum}-01-01`;
+      const revisaoExistente = revisoesOrcamento.find(r => r.data_vigencia === dataVigenciaAlvo);
+      const ataSelecionada = atasEmitidas.find(r => r.id_reuniao === opAtaId);
+      const motivoRevisao = ataSelecionada
+        ? `Ata ${ataSelecionada.numero_ata || "s/nº"} — ${ataSelecionada.tema} (${formatDatePT(ataSelecionada.data)}) — Orçamento Previsional ${anoNum}`
+        : `Orçamento Previsional ${anoNum}`;
+      const novaRevisao: RevisaoOrcamento = {
+        id_revisao: revisaoExistente?.id_revisao || "rev-" + Date.now(),
+        id_predio: predio.id_predio,
+        valor: opReceitaPrevistaNum,
+        data_vigencia: dataVigenciaAlvo,
+        aprovado_em_assembleia: true,
+        motivo: motivoRevisao,
+        id_reuniao_ata: opAtaId || undefined
+      };
+      const okRevisao = await saveRevisaoOrcamentoToSupabase(novaRevisao);
+      if (okRevisao) {
+        setRevisoesOrcamento(prev => revisaoExistente ? prev.map(r => r.id_revisao === novaRevisao.id_revisao ? novaRevisao : r) : [...prev, novaRevisao]);
+      } else {
+        alert("⚠️ O orçamento previsional foi gravado, mas não foi possível criar/atualizar automaticamente a Adenda em 'Adendas & Revisões'. Regista-a manualmente.");
+      }
+    }
+    setOpAGravar(false);
+    alert(estadoFinal === "aprovado_assembleia" ? "✅ Orçamento previsional aprovado e adenda registada/atualizada." : "✅ Rascunho do orçamento previsional gravado.");
+  };
+
+  const handleExportarOrcamentoPrevisionalPDF = () => {
+    const anoNum = Number(opAnoExercicio) || new Date().getFullYear() + 1;
+    const sections: { heading?: string; content: string | string[] }[] = [
+      {
+        heading: "Resumo do Orçamento Previsional",
+        content: [
+          `Receita Prevista (Quota Ordinária + Fundo de Reserva): ${opReceitaPrevistaNum.toFixed(2)} €/ano`,
+          `Quota Ordinária Disponível para Despesas Correntes (90%): ${opQuotaOrdinariaDisponivel.toFixed(2)} €/ano`,
+          `Fundo Comum de Reserva Previsto (10%): ${opFcrPrevisto.toFixed(2)} €/ano`,
+          `Total de Despesas Fixas Previstas: ${opTotalDespesasFixas.toFixed(2)} €/ano`,
+          `Fundo de Maneio Previsto: ${opFundoManeioNum.toFixed(2)} €/ano`,
+          `Saldo Previsto: ${opSaldoPrevisto.toFixed(2)} €/ano`
+        ]
+      },
+      {
+        heading: "Despesas Fixas Previstas",
+        content: opDespesasFixas.filter(r => r.categoria.trim()).map(r => `${r.categoria}: ${Number(r.valor_anual).toFixed(2)} €/ano`)
+      },
+      {
+        heading: "Fundo de Maneio Previsto",
+        content: `${opFundoManeioNum.toFixed(2)} €/ano reservados para despesas variáveis e esporádicas (ex: correspondência, taxas de registo, pequenas reparações pontuais) não incluídas nas despesas fixas acima.`
+      },
+      {
+        heading: "Cálculo do Fundo Comum de Reserva (FCR)",
+        content: `10% da receita total prevista (${opReceitaPrevistaNum.toFixed(2)} €) é destinado ao Fundo Comum de Reserva ao longo do exercício, totalizando ${opFcrPrevisto.toFixed(2)} €/ano, nos termos do Decreto-Lei 268/94.`
+      },
+      {
+        heading: "Conclusão e Recomendação",
+        content: opSaldoPrevisto >= 0
+          ? `Com as despesas fixas e o fundo de maneio previstos, estima-se um saldo positivo de ${opSaldoPrevisto.toFixed(2)} €/ano face à quota ordinária disponível. Recomenda-se a aprovação do orçamento anual em ${opReceitaPrevistaNum.toFixed(2)} €.`
+          : `Com as despesas fixas e o fundo de maneio previstos, estima-se um saldo NEGATIVO de ${Math.abs(opSaldoPrevisto).toFixed(2)} €/ano — recomenda-se rever o valor da quota para o próximo exercício antes da aprovação em assembleia.`
+      },
+      opObservacoes ? { heading: "Observações da Administração", content: opObservacoes } : null
+    ].filter(Boolean) as { heading?: string; content: string | string[] }[];
+
+    generateAndDownloadPdf(
+      `Orçamento Previsional ${anoNum}`,
+      sections,
+      `Orcamento_Previsional_${anoNum}_${predio.nome.replace(/\s+/g, "_")}`,
+      [
+        { label: "Edifício", value: predio.nome },
+        { label: "Exercício", value: String(anoNum) },
+        { label: "Estado", value: opExistente?.estado === "aprovado_assembleia" ? "Aprovado em Assembleia" : "Rascunho — Sujeito a Aprovação em Assembleia" }
+      ],
+      { predio, administradorNome: loggedUser.nome }
+    );
+  };
 
   // Correção manual por fração + aplicação retroativa de uma revisão —
   // antes, uma revisão ao orçamento só mudava o "orçamento anual" guardado,
@@ -1578,6 +1776,175 @@ export function GestaoQuotasOrcamento({
               </button>
             </div>
           </form>
+
+          <div className="border-t border-slate-100 pt-4 space-y-4">
+            <div className="flex items-center space-x-2">
+              <span className="p-1.5 bg-blue-50 text-blue-600 rounded-lg">
+                <i className="fa-solid fa-chart-pie text-sm"></i>
+              </span>
+              <div>
+                <h3 className="text-sm font-bold text-slate-800">Orçamento Previsional — Próximo Exercício</h3>
+                <p className="text-xs text-slate-600">Justifica o valor do orçamento aos condóminos: receita prevista, despesas fixas, fundo de maneio e fundo de reserva (FCR) previstos, antes de aprovar a adenda abaixo.</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="flex flex-col">
+                <label className="text-xs font-semibold text-slate-600 mb-1">Ano do Exercício *</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={opAnoExercicio}
+                  onChange={e => setOpAnoExercicio(e.target.value.replace(/[^0-9]/g, "").slice(0, 4))}
+                  className="border border-slate-200 px-3 py-2 text-sm rounded-lg focus:outline-blue-500 font-mono"
+                />
+              </div>
+              <div className="flex flex-col md:col-span-2">
+                <label className="text-xs font-semibold text-slate-600 mb-1">
+                  Receita Prevista — Quota + Fundo de Reserva (€/ano) *
+                  {receitaPrevistaSugerida > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setOpReceitaPrevista(String(receitaPrevistaSugerida))}
+                      className="ml-2 text-[10px] font-bold text-blue-600 hover:text-blue-800 cursor-pointer"
+                      title="Preenche com a soma real das quotas atuais de todas as frações × 12 meses"
+                    >
+                      usar sugestão: {receitaPrevistaSugerida.toFixed(2)} €
+                    </button>
+                  )}
+                </label>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={opReceitaPrevista}
+                  onChange={e => setOpReceitaPrevista(e.target.value)}
+                  placeholder="Ex: 7691,40"
+                  className="border border-slate-200 px-3 py-2 text-sm rounded-lg focus:outline-blue-500 font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-100 rounded-xl p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-bold text-slate-800">Despesas Fixas Previstas</h4>
+                <button type="button" onClick={handleAdicionarRubricaOp} className="text-[11px] font-semibold text-blue-600 hover:text-blue-800 cursor-pointer flex items-center gap-1">
+                  <i className="fa-solid fa-plus"></i> Adicionar rubrica
+                </button>
+              </div>
+              {opDespesasFixas.map((r, idx) => (
+                <div key={idx} className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={r.categoria}
+                    onChange={e => handleAlterarRubricaOp(idx, "categoria", e.target.value)}
+                    placeholder="Categoria (ex: Elevadores)"
+                    className="border border-slate-200 px-2.5 py-1.5 text-xs rounded-lg flex-1"
+                  />
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={r.valor_anual === 0 ? "" : String(r.valor_anual)}
+                    onChange={e => handleAlterarRubricaOp(idx, "valor_anual", e.target.value)}
+                    placeholder="€/ano"
+                    className="border border-slate-200 px-2.5 py-1.5 text-xs rounded-lg font-mono w-28 text-right"
+                  />
+                  <button type="button" onClick={() => handleRemoverRubricaOp(idx)} className="text-slate-400 hover:text-red-500 cursor-pointer shrink-0" title="Remover rubrica">
+                    <i className="fa-solid fa-trash-can"></i>
+                  </button>
+                </div>
+              ))}
+              <div className="text-right text-xs font-bold text-slate-700 pt-1 border-t border-slate-200">
+                Total Despesas Fixas: {opTotalDespesasFixas.toFixed(2)} €/ano
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="flex flex-col">
+                <label className="text-xs font-semibold text-slate-600 mb-1">Fundo de Maneio Previsto (€/ano)</label>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={opFundoManeio}
+                  onChange={e => setOpFundoManeio(e.target.value)}
+                  placeholder="Ex: 1000"
+                  className="border border-slate-200 px-3 py-2 text-sm rounded-lg focus:outline-blue-500 font-mono"
+                />
+              </div>
+              <div className="flex flex-col">
+                <label className="text-xs font-semibold text-slate-600 mb-1">Observações (opcional)</label>
+                <input
+                  type="text"
+                  value={opObservacoes}
+                  onChange={e => setOpObservacoes(e.target.value)}
+                  placeholder="Nota para a assembleia"
+                  className="border border-slate-200 px-3 py-2 text-sm rounded-lg focus:outline-blue-500"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+              <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-2.5">
+                <p className="text-[10px] font-bold text-indigo-700 uppercase">Quota Ordinária (90%)</p>
+                <p className="font-mono font-black text-indigo-900">{opQuotaOrdinariaDisponivel.toFixed(2)} €</p>
+              </div>
+              <div className="bg-violet-50 border border-violet-200 rounded-lg p-2.5">
+                <p className="text-[10px] font-bold text-violet-700 uppercase">FCR Previsto (10%)</p>
+                <p className="font-mono font-black text-violet-900">{opFcrPrevisto.toFixed(2)} €</p>
+              </div>
+              <div className="bg-slate-100 border border-slate-200 rounded-lg p-2.5">
+                <p className="text-[10px] font-bold text-slate-700 uppercase">Total Despesas Previstas</p>
+                <p className="font-mono font-black text-slate-900">{opTotalDespesasPrevistas.toFixed(2)} €</p>
+              </div>
+              <div className={`rounded-lg p-2.5 border ${opSaldoPrevisto >= 0 ? "bg-emerald-50 border-emerald-200" : "bg-red-50 border-red-200"}`}>
+                <p className={`text-[10px] font-bold uppercase ${opSaldoPrevisto >= 0 ? "text-emerald-700" : "text-red-700"}`}>Saldo Previsto</p>
+                <p className={`font-mono font-black ${opSaldoPrevisto >= 0 ? "text-emerald-900" : "text-red-900"}`}>{opSaldoPrevisto.toFixed(2)} €</p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <select
+                value={opAtaId}
+                onChange={e => setOpAtaId(e.target.value)}
+                className="border border-slate-200 px-3 py-2 text-xs rounded-lg focus:outline-blue-500 bg-white"
+              >
+                <option value="">— Ata da assembleia (necessária para aprovar) —</option>
+                {atasEmitidas.map(r => (
+                  <option key={r.id_reuniao} value={r.id_reuniao}>
+                    Ata {r.numero_ata || "s/nº"} — {r.tema} ({formatDatePT(r.data)})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={opAGravar}
+                onClick={() => handleGravarOrcamentoPrevisional("rascunho")}
+                className="bg-white border border-slate-300 text-slate-700 px-3.5 py-2 rounded-lg text-xs font-bold hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Gravar Rascunho
+              </button>
+              <button
+                type="button"
+                disabled={opAGravar}
+                onClick={() => handleGravarOrcamentoPrevisional("aprovado_assembleia")}
+                className="bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Aprovar em Assembleia e Criar Adenda
+              </button>
+              <button
+                type="button"
+                onClick={handleExportarOrcamentoPrevisionalPDF}
+                className="bg-white border border-slate-300 text-slate-700 px-3.5 py-2 rounded-lg text-xs font-bold hover:bg-slate-50 transition-colors cursor-pointer flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Exportar PDF
+              </button>
+              {opExistente && (
+                <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${opExistente.estado === "aprovado_assembleia" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
+                  {opExistente.estado === "aprovado_assembleia" ? "Aprovado em Assembleia" : "Rascunho"}
+                </span>
+              )}
+            </div>
+          </div>
 
           <div className="border-t border-slate-100 pt-4 space-y-4">
             <div className="flex items-center space-x-2">
