@@ -254,12 +254,12 @@ export function GestaoQuotasOrcamento({
     const ok = await saveOrcamentoPrevisionalToSupabase(novo);
     if (!ok) {
       setOpAGravar(false);
-      return alert("❌ Não foi possível gravar o orçamento previsional no Supabase.");
+      return alert("❌ Não foi possível gravar a previsão de orçamento no Supabase.");
     }
     setOrcamentosPrevisionais(prev => prev.some(o => o.id_orcamento === idOrcamento) ? prev.map(o => o.id_orcamento === idOrcamento ? novo : o) : [...prev, novo]);
     registarLogAuditoria(
       "Financeira",
-      estadoFinal === "aprovado_assembleia" ? "Aprovou o orçamento previsional em assembleia" : "Gravou um rascunho de orçamento previsional",
+      estadoFinal === "aprovado_assembleia" ? "Aprovou a previsão de orçamento em assembleia" : "Gravou um rascunho da previsão de orçamento",
       predio.id_predio,
       loggedUser,
       `Exercício ${anoNum}: receita prevista ${novo.receita_prevista.toFixed(2)} €`
@@ -270,8 +270,8 @@ export function GestaoQuotasOrcamento({
       const revisaoExistente = revisoesOrcamento.find(r => r.data_vigencia === dataVigenciaAlvo);
       const ataSelecionada = atasEmitidas.find(r => r.id_reuniao === opAtaId);
       const motivoRevisao = ataSelecionada
-        ? `Ata ${ataSelecionada.numero_ata || "s/nº"} — ${ataSelecionada.tema} (${formatDatePT(ataSelecionada.data)}) — Orçamento Previsional ${anoNum}`
-        : `Orçamento Previsional ${anoNum}`;
+        ? `Ata ${ataSelecionada.numero_ata || "s/nº"} — ${ataSelecionada.tema} (${formatDatePT(ataSelecionada.data)}) — Previsão de Orçamento para o Ano ${anoNum}`
+        : `Previsão de Orçamento para o Ano ${anoNum}`;
       const novaRevisao: RevisaoOrcamento = {
         id_revisao: revisaoExistente?.id_revisao || "rev-" + Date.now(),
         id_predio: predio.id_predio,
@@ -285,18 +285,18 @@ export function GestaoQuotasOrcamento({
       if (okRevisao) {
         setRevisoesOrcamento(prev => revisaoExistente ? prev.map(r => r.id_revisao === novaRevisao.id_revisao ? novaRevisao : r) : [...prev, novaRevisao]);
       } else {
-        alert("⚠️ O orçamento previsional foi gravado, mas não foi possível criar/atualizar automaticamente a Adenda em 'Adendas & Revisões'. Regista-a manualmente.");
+        alert("⚠️ A previsão de orçamento foi gravada, mas não foi possível criar/atualizar automaticamente a Adenda em 'Adendas & Revisões'. Regista-a manualmente.");
       }
     }
     setOpAGravar(false);
-    alert(estadoFinal === "aprovado_assembleia" ? "✅ Orçamento previsional aprovado e adenda registada/atualizada." : "✅ Rascunho do orçamento previsional gravado.");
+    alert(estadoFinal === "aprovado_assembleia" ? "✅ Previsão de orçamento aprovada e adenda registada/atualizada." : "✅ Rascunho da previsão de orçamento gravado.");
   };
 
   const handleExportarOrcamentoPrevisionalPDF = () => {
     const anoNum = Number(opAnoExercicio) || new Date().getFullYear() + 1;
     const sections: { heading?: string; content: string | string[] }[] = [
       {
-        heading: "Resumo do Orçamento Previsional",
+        heading: "Resumo da Previsão de Orçamento",
         content: [
           `Receita Prevista (Quota Ordinária + Fundo de Reserva): ${opReceitaPrevistaNum.toFixed(2)} €/ano`,
           `Quota Ordinária Disponível para Despesas Correntes (90%): ${opQuotaOrdinariaDisponivel.toFixed(2)} €/ano`,
@@ -328,9 +328,9 @@ export function GestaoQuotasOrcamento({
     ].filter(Boolean) as { heading?: string; content: string | string[] }[];
 
     generateAndDownloadPdf(
-      `Orçamento Previsional ${anoNum}`,
+      `Previsão de Orçamento para o Ano ${anoNum}`,
       sections,
-      `Orcamento_Previsional_${anoNum}_${predio.nome.replace(/\s+/g, "_")}`,
+      `Previsao_Orcamento_${anoNum}_${predio.nome.replace(/\s+/g, "_")}`,
       [
         { label: "Edifício", value: predio.nome },
         { label: "Exercício", value: String(anoNum) },
@@ -1783,7 +1783,7 @@ export function GestaoQuotasOrcamento({
                 <i className="fa-solid fa-chart-pie text-sm"></i>
               </span>
               <div>
-                <h3 className="text-sm font-bold text-slate-800">Orçamento Previsional — Próximo Exercício</h3>
+                <h3 className="text-sm font-bold text-slate-800">Previsão de Orçamento para o Ano {opAnoExercicio}</h3>
                 <p className="text-xs text-slate-600">Justifica o valor do orçamento aos condóminos: receita prevista, despesas fixas, fundo de maneio e fundo de reserva (FCR) previstos, antes de aprovar a adenda abaixo.</p>
               </div>
             </div>
