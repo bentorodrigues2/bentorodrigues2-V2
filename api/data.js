@@ -177,6 +177,37 @@ const TABELAS_COM_FRACAO_PERSONALIZADO = new Set(["seguros_fracoes"]);
 // Em vez de uma subconsulta a "conversas", isola-se diretamente pelo
 // id_conversa esperado para a fração do próprio utilizador.
 
+// Cache muito curta (em memória, por instância da função) da validação de
+// sessão + perfil, por token de acesso. Confirmado em produção (logs do
+// Supabase): um único ecrã da PWA dispara várias chamadas fetch*FromSupabase
+// em paralelo no mount, e cada uma, com o MESMO token, repetia do zero
+// auth.getUser() + SELECT a "profiles" — uma rajada de pedidos idênticos em
+// poucos milissegundos. 5 segundos de cache absorve essa rajada sem
+// enfraquecer a validação (continua a revalidar a sessão a cada poucos
+// segundos, nunca "para sempre").
+const JANELA_CACHE_SESSAO_MS = 5000;
+const cacheSessaoPorToken = new Map();
+
+function obterSessaoCacheada(token) {
+  const entrada = cacheSessaoPorToken.get(token);
+  if (!entrada) return null;
+  if (Date.now() - entrada.timestamp >= JANELA_CACHE_SESSAO_MS) {
+    cacheSessaoPorToken.delete(token);
+    return null;
+  }
+  return entrada;
+}
+
+function guardarSessaoCache(token, utilizadorAutenticado, perfilChamador) {
+  cacheSessaoPorToken.set(token, { timestamp: Date.now(), utilizadorAutenticado, perfilChamador });
+  if (cacheSessaoPorToken.size > 200) {
+    const limite = Date.now() - JANELA_CACHE_SESSAO_MS;
+    for (const [chave, valor] of cacheSessaoPorToken) {
+      if (valor.timestamp < limite) cacheSessaoPorToken.delete(chave);
+    }
+  }
+}
+
 const OPERADORES_PERMITIDOS = new Set(["eq", "neq", "gt", "gte", "lt", "lte", "in", "is"]);
 
 function aplicarFiltros(query, filtros) {
@@ -217,26 +248,34 @@ export default async function handler(req, res) {
     return res.status(401).json({ error: "Sessão não autenticada." });
   }
   let utilizadorAutenticado;
-  try {
-    const { data: authData, error: authError } = await supabase.auth.getUser(token);
-    if (authError || !authData?.user) {
-      return res.status(401).json({ error: "Sessão inválida ou expirada." });
+  let perfilChamador;
+  const sessaoCacheada = obterSessaoCacheada(token);
+  if (sessaoCacheada) {
+    utilizadorAutenticado = sessaoCacheada.utilizadorAutenticado;
+    perfilChamador = sessaoCacheada.perfilChamador;
+  } else {
+    try {
+      const { data: authData, error: authError } = await supabase.auth.getUser(token);
+      if (authError || !authData?.user) {
+        return res.status(401).json({ error: "Sessão inválida ou expirada." });
+      }
+      utilizadorAutenticado = authData.user;
+    } catch (err) {
+      console.error("Erro ao validar sessão em /api/data:", err);
+      return res.status(401).json({ error: "Não foi possível validar a sessão." });
     }
-    utilizadorAutenticado = authData.user;
-  } catch (err) {
-    console.error("Erro ao validar sessão em /api/data:", err);
-    return res.status(401).json({ error: "Não foi possível validar a sessão." });
-  }
 
-  // Perfil (papel + prédio + fração) do utilizador autenticado — é a partir
-  // DAQUI, nunca do que o cliente envia no pedido, que se decide o que ele
-  // pode ver/alterar.
-  const { data: perfil } = await supabase
-    .from("profiles")
-    .select("role, id_predio, fracao")
-    .eq("email", utilizadorAutenticado.email)
-    .maybeSingle();
-  const perfilChamador = perfil || { role: null, id_predio: null, fracao: null };
+    // Perfil (papel + prédio + fração) do utilizador autenticado — é a
+    // partir DAQUI, nunca do que o cliente envia no pedido, que se decide o
+    // que ele pode ver/alterar.
+    const { data: perfil } = await supabase
+      .from("profiles")
+      .select("role, id_predio, fracao")
+      .eq("email", utilizadorAutenticado.email)
+      .maybeSingle();
+    perfilChamador = perfil || { role: null, id_predio: null, fracao: null };
+    guardarSessaoCache(token, utilizadorAutenticado, perfilChamador);
+  }
   const ehGestao = PAPEIS_GESTAO.has(perfilChamador.role);
 
   try {
