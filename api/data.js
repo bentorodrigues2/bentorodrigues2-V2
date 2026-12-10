@@ -1,4 +1,5 @@
 import { supabase } from "../server/lib/supabaseServer.js";
+import { aplicarLimiteTaxa } from "../server/lib/rateLimiter.js";
 
 /**
  * Proxy único e genérico para todo o acesso a dados do Supabase que hoje
@@ -277,6 +278,14 @@ export default async function handler(req, res) {
     guardarSessaoCache(token, utilizadorAutenticado, perfilChamador);
   }
   const ehGestao = PAPEIS_GESTAO.has(perfilChamador.role);
+
+  // Limite de pedidos por utilizador — generoso para absorver o uso normal
+  // (um único ecrã pode disparar uma dezena de leituras em paralelo no
+  // mount), mas trava um script em loop ou uma conta comprometida a tentar
+  // esgotar esta tabela/endpoint.
+  if (!aplicarLimiteTaxa(req, res, { chave: `data:${utilizadorAutenticado.email}`, limite: 180, janelaMs: 60000 })) {
+    return;
+  }
 
   try {
     const { tabela, acao, colunas, filtros, orFiltro, order, limit, dados, opcoesUpsert } = req.body || {};

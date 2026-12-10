@@ -50,20 +50,32 @@ function obterRpIdEOriginWebAuthn(req) {
 
 // O desafio (challenge) do WebAuthn vai assinado (HMAC) e com validade de 5
 // minutos, sem guardar estado nenhum no servidor entre pedidos (ambiente
-// serverless) — reaproveita a service role key como segredo (só existe no servidor).
-const CHALLENGE_SECRET_WEBAUTHN = process.env.SUPABASE_SERVICE_ROLE_KEY || "fallback-dev-secret";
+// serverless) — reaproveita a service role key como segredo (só existe no
+// servidor). Sem fallback fixo: um segredo previsível neste HMAC permitiria
+// forjar desafios válidos, por isso é preferível falhar de forma explícita
+// a arrancar com um segredo conhecido publicamente (este ficheiro é
+// open-source) caso a variável de ambiente falte por engano.
+function obterSegredoChallengeWebAuthn() {
+  const segredo = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!segredo) {
+    throw new Error("SUPABASE_SERVICE_ROLE_KEY não está definida — biometria (WebAuthn) indisponível.");
+  }
+  return segredo;
+}
 
 function assinarChallengeWebAuthn(challenge, extra) {
+  const segredo = obterSegredoChallengeWebAuthn();
   const payload = JSON.stringify({ challenge, extra, exp: Date.now() + 5 * 60 * 1000 });
   const payloadB64 = Buffer.from(payload, "utf8").toString("base64url");
-  const hmac = crypto.createHmac("sha256", CHALLENGE_SECRET_WEBAUTHN).update(payloadB64).digest("hex");
+  const hmac = crypto.createHmac("sha256", segredo).update(payloadB64).digest("hex");
   return `${payloadB64}.${hmac}`;
 }
 
 function verificarChallengeTokenWebAuthn(token) {
   if (!token || typeof token !== "string" || !token.includes(".")) return null;
+  const segredo = obterSegredoChallengeWebAuthn();
   const [payloadB64, hmac] = token.split(".");
-  const hmacEsperado = crypto.createHmac("sha256", CHALLENGE_SECRET_WEBAUTHN).update(payloadB64).digest("hex");
+  const hmacEsperado = crypto.createHmac("sha256", segredo).update(payloadB64).digest("hex");
   if (hmac !== hmacEsperado) return null;
   try {
     const parsed = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8"));

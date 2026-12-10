@@ -6,6 +6,7 @@ import { extrairDadosDocumento, extrairMovimentosExtrato } from "../server/lib/m
 import { exigirSessaoValida } from "../server/lib/verificarSessao.js";
 import { supabase } from "../server/lib/supabaseServer.js";
 import { registarAcessoDocumento } from "../server/lib/documentAccessLog.js";
+import { aplicarLimiteTaxa } from "../server/lib/rateLimiter.js";
 
 export default async function handler(req, res) {
   const acao = req.query?.acao || req.body?.acao;
@@ -17,6 +18,18 @@ export default async function handler(req, res) {
   if (req.method === "POST") {
     utilizadorAutenticado = await exigirSessaoValida(req, res);
     if (!utilizadorAutenticado) return;
+
+    // Limite mais apertado do que /api/data: cada chamada aqui tem custo
+    // real em créditos de IA — um bug num loop ou uma conta comprometida
+    // não deve conseguir esgotar o orçamento de IA do condomínio.
+    if (!aplicarLimiteTaxa(req, res, {
+      chave: `ai:${utilizadorAutenticado.email}`,
+      limite: 20,
+      janelaMs: 60000,
+      mensagem: "Demasiados pedidos à IA em pouco tempo. Aguarde um momento e tente novamente."
+    })) {
+      return;
+    }
   }
 
   // Registo RGPD de leitura por OCR (ver server/lib/documentAccessLog.js) —
