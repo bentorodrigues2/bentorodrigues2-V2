@@ -48,7 +48,7 @@ import {
   uploadDocumentoToStorage
 } from "../lib/supabaseService";
 import { supabase, isSupabaseConfigured } from "../lib/supabaseClient";
-import { parseValorMonetario } from "../utils";
+import { parseValorMonetario, descreverMudancaSeguro } from "../utils";
 
 interface GestaoSinistrosSegurosProps {
   predio: Predio;
@@ -323,60 +323,84 @@ export function GestaoSinistrosSeguros({
       reader.readAsDataURL(file);
     });
 
-  const handleUploadDocumentoIA = async (file: File, isPartesComuns: boolean = false) => {
+  // tipoAnexo permite reutilizar esta mesma leitura por IA tanto para a
+  // Fatura (sempre leu, "Fatura de Renovação") como para a própria Apólice
+  // — antes a Apólice entrava sempre sem OCR nenhum, pelo que uma renovação
+  // só com apólice nova nunca atualizava seguradora/validade (confirmado
+  // num caso real: apólice e recibo novos anexados em dezembro, mas
+  // apolice_validade ficou presa em 31/10 do ano anterior, já expirada, sem
+  // nenhum aviso). A discriminação detalhada das coberturas da apólice
+  // continua a ser só manual — só se passa a ler seguradora/nº/validade,
+  // que aparecem sempre na capa do documento.
+  const handleUploadDocumentoIA = async (file: File, isPartesComuns: boolean = false, tipoAnexo: DocumentoSeguroAnexo["tipo"] = "Fatura de Renovação") => {
     setIsExtractingIA(true);
     setIaExtractSuccess(null);
 
     try {
-      const base64 = await lerFicheiroComoBase64(file);
-      const resp = await fetch("/api/ai?acao=reconhecer-apolice", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ base64, mimeType: file.type || "application/octet-stream" })
-      });
-      const resultado = await resp.json();
-      if (!resp.ok || !resultado.ok) {
-        throw new Error(resultado?.error || "A IA não conseguiu ler este documento.");
-      }
-      const dados = resultado.dados || {};
-      // A fatura raramente menciona o capital seguro (só a apólice tem
-      // isso) — devolver 0/vazio da IA e gravar esse 0 por cima do valor
-      // já existente apagava silenciosamente o capital sempre que se lia
-      // uma fatura nova. Cada campo só atualiza o formulário quando a IA
-      // encontrou mesmo alguma coisa; caso contrário mantém o que já lá
-      // estava.
-      const resultadoIA = {
-        seguradora: dados.seguradora || "",
-        apolice_numero: dados.apolice_numero || "",
-        apolice_validade: dados.apolice_validade || "",
-        // Faturas/recibos de uma só prestação raramente têm uma "data de
-        // validade" explícita, só um período de cobertura — guarda-se à
-        // parte, para informar o administrador sem o fazer passar por data
-        // de renovação real da apólice.
-        periodo_cobertura_fim: dados.periodo_cobertura_fim || "",
-        tipo_cobertura: dados.tipo_cobertura || "",
-        capital_seguro: Number(dados.capital_seguro) || 0,
-        franquia: Number(dados.franquia) || 0,
-        resumo: dados.resumo || ""
+      // A leitura por IA fica isolada no seu próprio try/catch: se falhar
+      // (rede, documento ilegível, etc.), o documento fica anexado na
+      // mesma — antes, uma falha aqui abortava tudo e o ficheiro nem
+      // chegava a ser carregado para o Storage.
+      let resultadoIA = {
+        seguradora: "", apolice_numero: "", apolice_validade: "",
+        periodo_cobertura_fim: "", tipo_cobertura: "", capital_seguro: 0,
+        franquia: 0, resumo: ""
       };
+      let falhaLeituraIA = false;
+      try {
+        const base64 = await lerFicheiroComoBase64(file);
+        const resp = await fetch("/api/ai?acao=reconhecer-apolice", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ base64, mimeType: file.type || "application/octet-stream" })
+        });
+        const resultado = await resp.json();
+        if (!resp.ok || !resultado.ok) {
+          throw new Error(resultado?.error || "A IA não conseguiu ler este documento.");
+        }
+        const dados = resultado.dados || {};
+        // A fatura raramente menciona o capital seguro (só a apólice tem
+        // isso) — devolver 0/vazio da IA e gravar esse 0 por cima do valor
+        // já existente apagava silenciosamente o capital sempre que se lia
+        // uma fatura nova. Cada campo só atualiza o formulário quando a IA
+        // encontrou mesmo alguma coisa; caso contrário mantém o que já lá
+        // estava.
+        resultadoIA = {
+          seguradora: dados.seguradora || "",
+          apolice_numero: dados.apolice_numero || "",
+          apolice_validade: dados.apolice_validade || "",
+          // Faturas/recibos de uma só prestação raramente têm uma "data de
+          // validade" explícita, só um período de cobertura — guarda-se à
+          // parte, para informar o administrador sem o fazer passar por data
+          // de renovação real da apólice.
+          periodo_cobertura_fim: dados.periodo_cobertura_fim || "",
+          tipo_cobertura: dados.tipo_cobertura || "",
+          capital_seguro: Number(dados.capital_seguro) || 0,
+          franquia: Number(dados.franquia) || 0,
+          resumo: dados.resumo || ""
+        };
+      } catch (errIA) {
+        console.warn("Erro no processamento OCR com IA, documento fica anexado na mesma:", errIA);
+        falhaLeituraIA = true;
+      }
       const nadaReconhecido = !resultadoIA.seguradora && !resultadoIA.apolice_numero && !resultadoIA.apolice_validade;
 
       // O base64 só é preciso para a chamada à IA acima — guardar o anexo
       // em si com essa mesma string gigante é o que fazia a gravação
-      // falhar com fotos reais de telemóvel (ver handleAnexarDocumentoExtra,
-      // mesma causa). Carrega-se para o Storage e guarda-se só a URL.
+      // falhar com fotos reais de telemóvel. Carrega-se para o Storage e
+      // guarda-se só a URL.
       const caminho = `seguros/${predio.id_predio}/${isPartesComuns ? "partes-comuns" : modalSeguroFracao.fracao?.id_fracao || "geral"}/${Date.now()}-${file.name}`;
       const documentoUrl = await uploadDocumentoToStorage(file, caminho);
       if (!documentoUrl) {
         throw new Error("Não foi possível carregar o documento para o Storage.");
       }
-      // Pedido do administrador: é a FATURA que entra por leitura de IA
-      // (para atualizar seguradora/validade a cada renovação); a APÓLICE
-      // em si (com a discriminação das coberturas) é anexada à parte, sem
-      // OCR — ver handleAnexarDocumentoExtra.
-      const novoAnexo: DocumentoSeguroAnexo = { nome: file.name, url: documentoUrl, tipo: "Fatura de Renovação", data_upload: new Date().toISOString().slice(0, 10) };
+      const novoAnexo: DocumentoSeguroAnexo = { nome: file.name, url: documentoUrl, tipo: tipoAnexo, data_upload: new Date().toISOString().slice(0, 10) };
 
       if (!isPartesComuns) {
+        const valorAntigoSeguradora = formSeguradora;
+        const valorAntigoApoliceNum = formApoliceNum;
+        const valorAntigoValidade = formValidade;
+
         if (resultadoIA.seguradora) setFormSeguradora(resultadoIA.seguradora);
         if (resultadoIA.apolice_numero) setFormApoliceNum(resultadoIA.apolice_numero);
         if (resultadoIA.apolice_validade) setFormValidade(resultadoIA.apolice_validade);
@@ -390,15 +414,30 @@ export function GestaoSinistrosSeguros({
         setFormDocumentoNome(file.name);
         setFormDocumentoUrl(documentoUrl);
         setFormDocumentosAnexos(prev => [...prev, novoAnexo]);
-        if (nadaReconhecido) {
+        if (falhaLeituraIA) {
+          setIaExtractSuccess(`⚠️ Não foi possível ler este documento com IA — o documento foi anexado na mesma. Preencha/confirme os dados manualmente.`);
+        } else if (nadaReconhecido) {
           setIaExtractSuccess(`⚠️ A IA não conseguiu identificar a seguradora, o número de apólice nem a validade neste documento — preencha os dados manualmente antes de gravar. O documento foi anexado na mesma.`);
         } else {
           const dicaValidade = !resultadoIA.apolice_validade && resultadoIA.periodo_cobertura_fim
             ? ` (sem validade explícita — este documento cobre até ${resultadoIA.periodo_cobertura_fim}, que pode não ser a data de renovação real da apólice; confirme-a na apólice ou peça novo comprovativo)`
             : "";
-          setIaExtractSuccess(`✓ IA extraiu: ${resultadoIA.seguradora || "(seguradora não identificada)"} • Apólice ${resultadoIA.apolice_numero || "N/D"} (Validade: ${resultadoIA.apolice_validade || "N/D"}${dicaValidade}). Confirme os dados antes de gravar.`);
+          const mudancas = [
+            descreverMudancaSeguro("Seguradora", valorAntigoSeguradora, resultadoIA.seguradora),
+            descreverMudancaSeguro("Nº Apólice", valorAntigoApoliceNum, resultadoIA.apolice_numero),
+            descreverMudancaSeguro("Validade", valorAntigoValidade, resultadoIA.apolice_validade)
+          ].filter((m): m is string => !!m);
+          if (mudancas.length > 0) {
+            setIaExtractSuccess(`⚠️ A IA detetou alterações face ao que já estava registado — confirme antes de gravar: ${mudancas.join(" · ")}.${dicaValidade}`);
+          } else {
+            setIaExtractSuccess(`✓ IA confirmou os dados já registados: ${resultadoIA.seguradora || "(seguradora não identificada)"} • Apólice ${resultadoIA.apolice_numero || "N/D"} (Validade: ${resultadoIA.apolice_validade || "N/D"}${dicaValidade}).`);
+          }
         }
       } else {
+        const valorAntigoSeguradora = formPCCompanhia;
+        const valorAntigoApoliceNum = formPCApoliceNum;
+        const valorAntigoValidade = formPCValidade;
+
         if (resultadoIA.seguradora) setFormPCCompanhia(resultadoIA.seguradora);
         if (resultadoIA.apolice_numero) setFormPCApoliceNum(resultadoIA.apolice_numero);
         if (resultadoIA.apolice_validade) setFormPCValidade(resultadoIA.apolice_validade);
@@ -406,50 +445,28 @@ export function GestaoSinistrosSeguros({
         if (resultadoIA.franquia > 0) setFormPCFranquia(String(resultadoIA.franquia));
         setFormPCDocumentoNome(file.name);
         setFormPCDocumentosAnexos(prev => [...prev, novoAnexo]);
-        if (nadaReconhecido) {
+        if (falhaLeituraIA) {
+          setIaExtractSuccess(`⚠️ Não foi possível ler este documento com IA — o documento foi anexado na mesma. Preencha/confirme os dados manualmente.`);
+        } else if (nadaReconhecido) {
           setIaExtractSuccess(`⚠️ A IA não conseguiu identificar dados neste documento — preencha manualmente. O documento foi anexado na mesma.`);
         } else {
-          setIaExtractSuccess(`✓ IA extraiu dados da fatura do edifício: ${resultadoIA.seguradora || "(seguradora não identificada)"} • Apólice ${resultadoIA.apolice_numero || "N/D"}. Confirme os dados antes de gravar.`);
+          const mudancas = [
+            descreverMudancaSeguro("Seguradora", valorAntigoSeguradora, resultadoIA.seguradora),
+            descreverMudancaSeguro("Nº Apólice", valorAntigoApoliceNum, resultadoIA.apolice_numero),
+            descreverMudancaSeguro("Validade", valorAntigoValidade, resultadoIA.apolice_validade)
+          ].filter((m): m is string => !!m);
+          if (mudancas.length > 0) {
+            setIaExtractSuccess(`⚠️ A IA detetou alterações face ao que já estava registado — confirme antes de gravar: ${mudancas.join(" · ")}.`);
+          } else {
+            setIaExtractSuccess(`✓ IA confirmou os dados já registados da fatura do edifício: ${resultadoIA.seguradora || "(seguradora não identificada)"} • Apólice ${resultadoIA.apolice_numero || "N/D"}.`);
+          }
         }
       }
     } catch (err: any) {
-      console.error("Erro no processamento OCR com IA:", err);
-      showToast(err?.message || "Não foi possível ler o documento via OCR. Por favor preencha manualmente.");
+      console.error("Erro ao carregar documento de seguro:", err);
+      showToast(err?.message || "Não foi possível carregar o documento. Por favor tente novamente.");
     } finally {
       setIsExtractingIA(false);
-    }
-  };
-
-  // Anexar um documento adicional (ex: fatura de renovação de um ano
-  // seguinte) sem passar pela leitura OCR — não substitui nada, só
-  // acrescenta à lista. Resolve o pedido do administrador: antes só era
-  // possível ter UM documento por seguro (a apólice OU a última fatura,
-  // nunca as duas), agora ficam todos arquivados.
-  const handleAnexarDocumentoExtra = async (file: File, tipo: DocumentoSeguroAnexo["tipo"], isPartesComuns: boolean = false) => {
-    // Uma fotografia real de telemóvel facilmente ultrapassa os 4-5MB — em
-    // base64 isso são 6-7 milhões de caracteres GRAVADOS DIRETAMENTE na
-    // linha da base de dados (documentos_anexos). Com 2 fotos destas num
-    // só "Guardar", o pedido ultrapassava o limite de tamanho aceite pelo
-    // endpoint e a gravação falhava sempre ("Falha ao gravar seguro de
-    // fração"), e o anexo gigante já gravado antes nem sempre abria no
-    // telemóvel. Carrega-se agora para o Storage (mesmo bucket/padrão já
-    // usado para faturas de fornecedor) e guarda-se só a URL assinada.
-    const caminho = `seguros/${predio.id_predio}/${isPartesComuns ? "partes-comuns" : modalSeguroFracao.fracao?.id_fracao || "geral"}/${Date.now()}-${file.name}`;
-    const url = await uploadDocumentoToStorage(file, caminho);
-    if (!url) {
-      showToast("Não foi possível carregar o documento. Tente novamente.");
-      return;
-    }
-    const novoAnexo: DocumentoSeguroAnexo = {
-      nome: file.name,
-      url,
-      tipo,
-      data_upload: new Date().toISOString().slice(0, 10)
-    };
-    if (isPartesComuns) {
-      setFormPCDocumentosAnexos(prev => [...prev, novoAnexo]);
-    } else {
-      setFormDocumentosAnexos(prev => [...prev, novoAnexo]);
     }
   };
 
@@ -1602,7 +1619,7 @@ export function GestaoSinistrosSeguros({
                   ref={fileInputExtraRef}
                   onChange={(e) => {
                     if (e.target.files && e.target.files[0]) {
-                      handleAnexarDocumentoExtra(e.target.files[0], "Apólice", false);
+                      handleUploadDocumentoIA(e.target.files[0], false, "Apólice");
                       e.target.value = "";
                     }
                   }}
@@ -1614,7 +1631,7 @@ export function GestaoSinistrosSeguros({
                   onClick={() => fileInputExtraRef.current?.click()}
                   className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer flex items-center gap-1"
                 >
-                  <Plus className="h-3 w-3" /> Anexar apólice (discriminação das coberturas, sem OCR)
+                  <Plus className="h-3 w-3" /> Anexar apólice (a IA lê seguradora/nº/validade; discriminação das coberturas continua manual)
                 </button>
               </div>
 
@@ -1870,7 +1887,7 @@ export function GestaoSinistrosSeguros({
                   ref={fileInputExtraPCRef}
                   onChange={(e) => {
                     if (e.target.files && e.target.files[0]) {
-                      handleAnexarDocumentoExtra(e.target.files[0], "Apólice", true);
+                      handleUploadDocumentoIA(e.target.files[0], true, "Apólice");
                       e.target.value = "";
                     }
                   }}
@@ -1882,7 +1899,7 @@ export function GestaoSinistrosSeguros({
                   onClick={() => fileInputExtraPCRef.current?.click()}
                   className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer flex items-center gap-1"
                 >
-                  <Plus className="h-3 w-3" /> Anexar apólice (discriminação das coberturas, sem OCR)
+                  <Plus className="h-3 w-3" /> Anexar apólice (a IA lê seguradora/nº/validade; discriminação das coberturas continua manual)
                 </button>
               </div>
 

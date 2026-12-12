@@ -209,6 +209,21 @@ export function ehContaFundoReserva(tipo: string | undefined | null): boolean {
   return tipo === "Fundo Comum de Reserva (FCR)" || tipo === "Depósito a Prazo";
 }
 
+/**
+ * Compara um valor de seguro já registado (seguradora, nº de apólice,
+ * validade) com o que a IA acabou de ler de um documento novo — devolve
+ * null quando não há nada a assinalar (a IA não encontrou nada, ou é igual
+ * ao que já estava), para quem recebe um documento novo (administração, via
+ * modal ou notificação push) ver sempre exatamente o que mudou em vez de o
+ * valor ser substituído em silêncio por cima do antigo.
+ */
+export function descreverMudancaSeguro(campo: string, antigo: string | null | undefined, novo: string | null | undefined): string | null {
+  if (!novo) return null;
+  if (!antigo) return `${campo}: ${novo} (novo)`;
+  if (antigo === novo) return null;
+  return `${campo}: ${antigo} → ${novo}`;
+}
+
 // Resumo compacto de dados financeiros REAIS para dar a um assistente de IA
 // genérico (ex: Assistente Gemini IA Ativa, DraggableAIFloatingButton) como
 // contexto — sem isto, o assistente só conhecia o nome/morada/NIF do

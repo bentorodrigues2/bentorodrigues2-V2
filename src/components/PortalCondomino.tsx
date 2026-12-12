@@ -26,7 +26,7 @@ import { Predio, Fracao, LoggedUser, Aviso, Conta, Movimento, Comunicado, Sondag
 import type { ObraExtraordinaria } from "./GestaoManutencaoIntervencoes";
 import { GestaoDocumentos } from "./GestaoDocumentos";
 import { UserSecuritySubmenu } from "./UserSecuritySubmenu";
-import { generateCondominoPwaManualPDF, gerarReferenciaBR23EExtra, formatDatePT, loadPrefereContactoTexto, savePrefereContactoTexto } from "../utils";
+import { generateCondominoPwaManualPDF, gerarReferenciaBR23EExtra, formatDatePT, loadPrefereContactoTexto, savePrefereContactoTexto, descreverMudancaSeguro } from "../utils";
 import { useModalAcessivel } from "../utils/useModalAcessivel";
 import { transcreverAudio } from "../utils/transcreverAudio";
 import { useDetetarInstalacaoPwa } from "../utils/detetarInstalacaoPwa";
@@ -1365,6 +1365,21 @@ export function PortalCondomino({
         estado_validacao: "Pendente",
         submetido_por: "condomino"
       };
+      // O valor antigo só existe aqui, neste instante — assim que se grava,
+      // fica logo substituído pelo novo (ver merge acima). Sem isto na
+      // notificação, a administração só via o valor final já fundido, sem
+      // saber se mudou algo de concreto em relação ao que tinha antes.
+      const mudancasSeguro = [
+        descreverMudancaSeguro("Seguradora", base.seguradora, dadosIA.seguradora),
+        descreverMudancaSeguro("Nº Apólice", base.apolice_numero, dadosIA.apolice_numero),
+        descreverMudancaSeguro("Validade", base.apolice_validade, dadosIA.apolice_validade)
+      ].filter((m): m is string => !!m);
+      const resumoMudancas = mudancasSeguro.length > 0
+        ? ` Alterações detetadas: ${mudancasSeguro.join(" · ")}.`
+        : dadosIA.seguradora
+          ? ` Sem alterações face ao que já estava registado (${dadosIA.seguradora}).`
+          : "";
+
       const res = await saveSeguroFracaoToSupabase(seguroAtualizado);
       if (!res.success) {
         alert("❌ Não foi possível enviar o documento. Tente novamente.");
@@ -1387,7 +1402,7 @@ export function PortalCondomino({
         body: JSON.stringify({
           id_predio: predio?.id_predio,
           title: `🛡️ Seguro submetido — Fração ${activeUserFracao.fracao_nome}`,
-          body: `${loggedUser.nome} enviou ${tipo.toLowerCase()} para confirmação.${dadosIA.seguradora ? ` Seguradora: ${dadosIA.seguradora}.` : ""}`
+          body: `${loggedUser.nome} enviou ${tipo.toLowerCase()} para confirmação.${resumoMudancas}`
         })
       }).catch(console.error);
 

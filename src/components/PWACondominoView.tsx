@@ -24,7 +24,7 @@ import {
   VotoProposta,
   ReservaEspacoComum
 } from "../types";
-import { generateAndDownloadPdf, downloadEmailDocument, exportToXLS, downloadBlob, ehContaFundoReserva, gerarReferenciaBR23EExtra, formatDatePT } from "../utils";
+import { generateAndDownloadPdf, downloadEmailDocument, exportToXLS, downloadBlob, ehContaFundoReserva, gerarReferenciaBR23EExtra, formatDatePT, descreverMudancaSeguro } from "../utils";
 import { usePwaBackButton } from "../utils/usePwaBackButton";
 import { GestaoDocumentos } from "./GestaoDocumentos";
 import { UserSecuritySubmenu } from "./UserSecuritySubmenu";
@@ -1307,6 +1307,24 @@ export default function PWACondominoView({
         estado_validacao: "Pendente",
         submetido_por: "condomino"
       };
+      // O valor antigo só existe aqui, neste instante — assim que se grava,
+      // fica logo substituído pelo novo (ver merge acima). Sem isto na
+      // notificação, a administração só via o valor final já fundido, sem
+      // saber se mudou algo de concreto em relação ao que tinha antes (foi
+      // exatamente o que aconteceu num caso real: apólice e recibo novos
+      // chegaram, a administração reviu e gravou, mas a validade exibida
+      // era a antiga, já expirada, sem nenhum aviso de que não tinha mudado).
+      const mudancasSeguro = [
+        descreverMudancaSeguro("Seguradora", base.seguradora, dadosIA.seguradora),
+        descreverMudancaSeguro("Nº Apólice", base.apolice_numero, dadosIA.apolice_numero),
+        descreverMudancaSeguro("Validade", base.apolice_validade, dadosIA.apolice_validade)
+      ].filter((m): m is string => !!m);
+      const resumoMudancas = mudancasSeguro.length > 0
+        ? ` Alterações detetadas: ${mudancasSeguro.join(" · ")}.`
+        : dadosIA.seguradora
+          ? ` Sem alterações face ao que já estava registado (${dadosIA.seguradora}).`
+          : "";
+
       const res = await saveSeguroFracaoToSupabase(seguroAtualizado);
       if (!res.success) {
         alert("❌ Não foi possível enviar o documento. Tente novamente.");
@@ -1327,7 +1345,7 @@ export default function PWACondominoView({
         body: JSON.stringify({
           id_predio: predio?.id_predio,
           title: `🛡️ Seguro submetido — Fração ${condominoFracao.fracao_nome}`,
-          body: `${loggedUser.nome} enviou ${tipo.toLowerCase()} para confirmação.${dadosIA.seguradora ? ` Seguradora: ${dadosIA.seguradora}.` : ""}`
+          body: `${loggedUser.nome} enviou ${tipo.toLowerCase()} para confirmação.${resumoMudancas}`
         })
       }).catch(console.error);
 
