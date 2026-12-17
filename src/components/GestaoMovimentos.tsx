@@ -352,6 +352,10 @@ export function GestaoMovimentos({ predio, contas, setContas, movements, setMove
   // tabela pagamentos; aqui só se lê e mostra, a divisão em si fica
   // sempre sujeita a esta confirmação explícita do administrador.
   const [pagamentosInfo, setPagamentosInfo] = useState<Record<string, { mesesDetectados: number; quotaMensal: number; mesInicioSugerido: string }>>({});
+  // Incrementado depois de "Recalcular Meses" manual (ver recalcularMesesPagamento,
+  // abaixo), para forçar a releitura da tabela sem depender de "movements" ter
+  // mudado (recalcular não altera o movimento, só a descrição do pagamento).
+  const [refreshPagamentosInfoTick, setRefreshPagamentosInfoTick] = useState(0);
   useEffect(() => {
     const idsFracoesPredio = fracoes.filter(f => f.id_predio === predio.id_predio).map(f => f.id_fracao);
     if (idsFracoesPredio.length === 0) { setPagamentosInfo({}); return; }
@@ -371,7 +375,7 @@ export function GestaoMovimentos({ predio, contas, setContas, movements, setMove
       });
       setPagamentosInfo(mapa);
     });
-  }, [predio.id_predio, fracoes, movements]);
+  }, [predio.id_predio, fracoes, movements, refreshPagamentosInfoTick]);
 
   // Nomes dos meses cobertos por uma divisão, a partir do mês inicial (AAAA-MM)
   // e do número de prestações — mostrado no aviso para o administrador ver
@@ -556,6 +560,44 @@ export function GestaoMovimentos({ predio, contas, setContas, movements, setMove
       alert(`Não foi possível desfazer a confirmação: ${err?.message || "erro de rede"}`);
     } finally {
       setADesfazerConfirmacaoMovId(null);
+    }
+  };
+
+  // Força a releitura de "quantos meses este pagamento cobre" com a quota
+  // atual da fração — só acontecia sozinho ao corrigir a fração no "Detalhe
+  // do Movimento" (ver handleGuardarDetalheMov), o que não ajuda quando a
+  // fração já estava certa desde o início (ex: a quota ficou desatualizada
+  // entretanto). Útil depois de "Desfazer Confirmação", antes de voltar a
+  // confirmar/dividir.
+  const [aRecalcularMesesMovId, setARecalcularMesesMovId] = useState<string | null>(null);
+  const recalcularMesesPagamento = async (mov: Movimento) => {
+    const idPagamento = mov.descricao?.match(/\[pagamento:([^\]]+)\]/)?.[1];
+    if (!idPagamento) {
+      alert("Este movimento não tem nenhum pagamento ligado para recalcular.");
+      return;
+    }
+    setARecalcularMesesMovId(mov.id_mov);
+    try {
+      const resp = await fetch("/api/pagamento?acao=recalcular-meses", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id_pagamento: idPagamento })
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) {
+        alert(`Não foi possível recalcular: ${data?.error || "erro desconhecido"}`);
+        return;
+      }
+      setRefreshPagamentosInfoTick(t => t + 1);
+      if (data.mesesDetectados) {
+        alert(`✅ Recalculado: este pagamento equivale a ${data.mesesDetectados} meses (quota atual ${Number(data.quotaMensal).toFixed(2)}€/mês). Se o pagamento estiver "por confirmar", a opção de dividir em recibos mensais já deve aparecer abaixo.`);
+      } else {
+        alert("Recalculado, mas não foi detetado nenhum número exato de meses com a quota atual desta fração.");
+      }
+    } catch (err: any) {
+      alert(`Não foi possível recalcular: ${err?.message || "erro de rede"}`);
+    } finally {
+      setARecalcularMesesMovId(null);
     }
   };
 
@@ -3990,6 +4032,18 @@ export function GestaoMovimentos({ predio, contas, setContas, movements, setMove
                               className="flex items-center gap-1.5 text-amber-700 hover:text-amber-900 font-bold text-[10px] cursor-pointer disabled:opacity-50"
                             >
                               <i className={`fa-solid ${aDesfazerConfirmacaoMovId === m.id_mov ? "fa-spinner fa-spin" : "fa-rotate-left"}`}></i> Desfazer Confirmação
+                            </button>
+                          )}
+                          {m.tipo === "Receita" && /\[pagamento:/.test(m.descricao || "") && (
+                            <button
+                              type="button"
+                              disabled={aRecalcularMesesMovId === m.id_mov}
+                              onClick={() => recalcularMesesPagamento(m)}
+                              title="Verifica outra vez se este valor corresponde a vários meses da quota atual da fração — usa se a quota mudou entretanto e o pagamento não ficou com a opção de dividir"
+                              aria-label="Recalcular quantos meses este pagamento cobre com a quota atual da fração"
+                              className="flex items-center gap-1.5 text-blue-700 hover:text-blue-900 font-bold text-[10px] cursor-pointer disabled:opacity-50"
+                            >
+                              <i className={`fa-solid ${aRecalcularMesesMovId === m.id_mov ? "fa-spinner fa-spin" : "fa-calculator"}`}></i> Recalcular Meses
                             </button>
                           )}
                           {isCego && m.tipo === "Despesa" && (
