@@ -377,13 +377,33 @@ async function obterReciboMaisRecente(contexto) {
   }
 }
 
-// Mesma fórmula (permilagem × rate, com o coeficiente real das lojas com
-// acesso direto pelo exterior) já usada em cronService.js — fonte única em
-// server/lib/rateio.js (antes replicada aqui porque não estava exportada de
-// lá). Devolve null se não houver orçamento anual configurado ou a fração
-// não existir.
+// Prioridade 1: o valor da "Quota Ordinária" emitida mais recentemente para
+// esta fração (avisos, atualizado todo mês pela emissão automática em
+// cronService.js) — é a fonte mais fiável, porque reflete sempre a quota
+// REALMENTE cobrada, mesmo quando houve um aumento de quotas. Prioridade 2
+// (só sem nenhum aviso ainda, ex: fração nova): recalcula por permilagem ×
+// rate a partir de patrimonio.orcamento_anual — mesma fórmula já usada em
+// cronService.js, fonte única em server/lib/rateio.js. Confirmado num caso
+// real: orcamento_anual ficou desatualizado (6.934,26€/ano) depois de um
+// aumento de quotas só refletido nos avisos (40,34€/mês), nunca naquele
+// campo — um pagamento de 3 meses (121,02€ = 3×40,34€) não batia certo com
+// a quota de 35,35€/mês que esta função calculava a partir do valor antigo,
+// e a deteção "paga N meses adiantados" abaixo falhava em silêncio,
+// deixando o pagamento por dividir pelos avisos em dívida.
 export async function calcularQuotaMensalFracao(idPredio, idFracao) {
   try {
+    const { data: ultimoAviso } = await supabase
+      .from("avisos")
+      .select("valor")
+      .eq("id_fracao", idFracao)
+      .eq("tipo", "Quota Ordinária")
+      .order("vencimento", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (ultimoAviso?.valor && Number(ultimoAviso.valor) > 0) {
+      return Math.round(Number(ultimoAviso.valor) * 100) / 100;
+    }
+
     const [{ data: predioRow }, { data: fracoesPredio }] = await Promise.all([
       supabase.from("predios").select("patrimonio").eq("id_predio", idPredio).maybeSingle(),
       supabase.from("fracoes").select("id_fracao, permilagem, tipologia, tipo_access").eq("id_predio", idPredio)
