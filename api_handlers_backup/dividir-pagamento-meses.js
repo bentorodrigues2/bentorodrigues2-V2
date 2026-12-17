@@ -133,13 +133,25 @@ export default async function handler(req, res) {
     try {
       for (const av of novosAvisos) {
         const inicioMes = av.vencimento.slice(0, 7); // "AAAA-MM"
-        const { data: regularesDoMesmoMes } = await supabase
+        const [anoMesAv, mesMesAv] = inicioMes.split("-").map(Number);
+        // "${inicioMes}-32" nunca é uma data válida (nenhum mês tem 32 dias) —
+        // o Postgres rejeitava sempre este filtro com "date/time field value
+        // out of range", o que fazia este passo falhar em silêncio (apanhado
+        // pelo catch abaixo) em TODOS os meses, sempre — confirmado em
+        // produção (Fração G: nenhum dos 3 meses teve o aviso regular
+        // duplicado removido). Usa-se antes o primeiro dia do mês seguinte.
+        const inicioProximoMes = new Date(Date.UTC(anoMesAv, mesMesAv, 1)).toISOString().split("T")[0];
+        const { data: regularesDoMesmoMes, error: errBuscaRedundantes } = await supabase
           .from("avisos")
           .select("id_aviso")
           .eq("id_fracao", pagamento.id_fracao)
           .gte("vencimento", `${inicioMes}-01`)
-          .lt("vencimento", `${inicioMes}-32`)
+          .lt("vencimento", inicioProximoMes)
           .not("id_aviso", "ilike", "aviso-dividido-%");
+        if (errBuscaRedundantes) {
+          console.warn("[dividir-pagamento-meses] Erro ao procurar avisos redundantes do mesmo mês:", errBuscaRedundantes.message);
+          continue;
+        }
         const idsRedundantes = (regularesDoMesmoMes || []).map((a) => a.id_aviso);
         if (idsRedundantes.length > 0) {
           await supabase.from("avisos").delete().in("id_aviso", idsRedundantes);
