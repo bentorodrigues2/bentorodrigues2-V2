@@ -311,3 +311,29 @@ button:not(:disabled):active {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* Aumento de letra pedido pelo administrador (dez/2026) — a app usa tamanhos
+   de letra fixos em px ("arbitrary values" do Tailwind, ex: text-[10px]),
+   espalhados por milhares de sítios em todos os separadores, em vez de uma
+   escala central editável num só lugar. Em vez de editar cada ecrã um a um,
+   sobrepõe-se aqui, globalmente, cada tamanho usado na app a 1px acima do
+   original — aplica-se sozinho a todos os separadores, presentes e futuros,
+   sem alterar a estrutura de nenhum componente. Os tamanhos grandes/decorativos
+   (ex: text-[50px], text-[64px], text-[70px], text-[200px]) ficam de fora
+   de propósito, não são o texto "pequeno" a que isto se refere. */
+.text-xs { font-size: 13px !important; }
+.text-sm { font-size: 15px !important; }
+.text-\[7px\] { font-size: 8px !important; }
+.text-\[7\.5px\] { font-size: 8.5px !important; }
+.text-\[8px\] { font-size: 9px !important; }
+.text-\[8\.5px\] { font-size: 9.5px !important; }
+.text-\[9px\] { font-size: 10px !important; }
+.text-\[9\.5px\] { font-size: 10.5px !important; }
+.text-\[10px\] { font-size: 11px !important; }
+.text-\[10\.5px\] { font-size: 11.5px !important; }
+.text-\[11px\] { font-size: 12px !important; }
+.text-\[11\.5px\] { font-size: 12.5px !important; }
+.text-\[12px\] { font-size: 13px !important; }
+.text-\[12\.5px\] { font-size: 13.5px !important; }
+.text-\[13px\] { font-size: 14px !important; }
+.text-\[14px\] { font-size: 15px !important; }
