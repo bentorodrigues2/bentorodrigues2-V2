@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { Predio, LoggedUser, Movimento, Fracao, Documento, Aviso, Conta, Fornecedor, DividaFornecedor } from "../types";
-import { generateAndDownloadPdf, exportarBalanceteMapaAnualXLS, getPendentesReaisDaFracao } from "../utils";
+import { generateAndDownloadPdf, exportarBalanceteMapaAnualXLS, getPendentesReaisDaFracao, ehDividaAvulsaAnterior, mesReferenciaAviso } from "../utils";
 import { FiltroRelatoriosPDFModal } from "./FiltroRelatoriosPDFModal";
 import { registarLogAuditoria, fetchDividasFornecedoresFromSupabase } from "../lib/supabaseService";
 
@@ -116,6 +116,20 @@ const agruparDespesasPorFornecedor = (despesas: Movimento[], fornecedores: Forne
   return porFornecedor;
 };
 
+// Dívida pendente de uma fração pode ser quota ordinária, quota
+// extraordinária (obras) ou "outras situações" (acerto/diferença de
+// quota, dívida avulsa de administração anterior, Fundo Comum de Reserva
+// lançado à parte) — pedido explícito do administrador para a Prestação
+// de Contas nunca mais mostrar só um valor agregado sem dizer que tipo
+// de dívida é cada um.
+const classificarTipoDividaPendente = (a: Aviso): "ordinaria" | "extraordinaria" | "outras" => {
+  if (ehDividaAvulsaAnterior(a)) return "outras";
+  if (String(a.descricao || "").startsWith("Diferença de Quota")) return "outras";
+  if (String(a.tipo || "").includes("Fundo Comum de Reserva")) return "outras";
+  if (String(a.tipo || "").includes("Extraordinária")) return "extraordinaria";
+  return "ordinaria";
+};
+
 export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes = [], avisos = [], contas = [], fornecedores = [], onAddDocumento }: GestaoRelatoriosProps) {
   const [isPublicando, setIsPublicando] = useState(false);
   const [tipoRelatorio, setTipoRelatorio] = useState<"mensal" | "trimestral" | "anual" | "acumulado">("acumulado");
@@ -196,6 +210,14 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
       const despesasPorCategoria = agruparDespesasPorCategoria(despesasFiltradas);
       const despesasPorFornecedor = agruparDespesasPorFornecedor(despesasFiltradas, fornecedores, dividasFornecedores);
 
+      // Precisam de existir antes de "porConta" porque o cálculo do
+      // adiantamento de quotas para o exercício seguinte (ver abaixo) usa os
+      // avisos do prédio para saber a que mês real cada receita de quota
+      // corresponde.
+      const predioFracoes = fracoes.filter(f => f.id_predio === predio.id_predio);
+      const predioAvisos = avisos.filter(a => a.id_predio === predio.id_predio);
+      const anoSeguinte = filterYear + 1;
+
       // Pedido explícito: análise sempre por conta, nunca só um total
       // conjunto — cada conta bancária (tipo) mostra as suas próprias
       // receitas/despesas/saldo reais do período, não a soma de todas, e
@@ -209,6 +231,27 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
         const receitasContaMovs = movsConta.filter(m => m.tipo === "Receita");
         const receitasConta = receitasContaMovs.reduce((s, m) => s + m.valor, 0);
         const totalDespesasConta = despesasConta.reduce((s, m) => s + m.valor, 0);
+
+        // Mensalidades pagas adiantadamente referentes ao exercício
+        // SEGUINTE (ex: condómino paga em dezembro já incluindo janeiro do
+        // ano a seguir) — pedido explícito do administrador para a
+        // Prestação de Contas deixar de esconder este valor dentro do total
+        // de "Quotas" recebidas, já que não é receita real deste exercício.
+        // Liga-se a receita ao(s) aviso(s) que ela liquidou via
+        // `id_movimento` (gravado em cada aviso fechado por um pagamento) e
+        // olha-se ao mês de referência real desse aviso (vencimento), não à
+        // data em que o dinheiro entrou.
+        const idsMovsReceitaConta = new Set(receitasContaMovs.map(m => m.id_mov));
+        const avisosAdiantadosProximoAno = predioAvisos.filter(a =>
+          a.estado === "Pago" &&
+          a.id_movimento &&
+          idsMovsReceitaConta.has(a.id_movimento) &&
+          !ehDividaAvulsaAnterior(a) &&
+          !isNaN(mesReferenciaAviso(a).getTime()) &&
+          mesReferenciaAviso(a).getFullYear() > filterYear
+        );
+        const receitaAdiantadaProximoAno = Math.round(avisosAdiantadosProximoAno.reduce((s, a) => s + Number(a.valor), 0) * 100) / 100;
+
         return {
           id_conta: c.id_conta,
           banco: c.banco,
@@ -219,6 +262,7 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
           despesas: Math.round(totalDespesasConta * 100) / 100,
           saldoPeriodo: Math.round((receitasConta - totalDespesasConta) * 100) / 100,
           receitasPorCategoria: agruparReceitasPorCategoria(receitasContaMovs, !!c.is_principal),
+          receitaAdiantadaProximoAno,
           despesasPorCategoria: agruparDespesasPorCategoria(despesasConta),
           despesasPorFornecedor: agruparDespesasPorFornecedor(despesasConta, fornecedores, dividasFornecedores),
           movimentos: movsConta
@@ -233,12 +277,24 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
       // mostrar um número diferente do mesmo dado noutro ecrã da aplicação.
       // "À data de hoje", não limitado ao período do relatório, porque uma
       // dívida antiga continua em dívida mesmo fora do período escolhido.
-      const predioFracoes = fracoes.filter(f => f.id_predio === predio.id_predio);
-      const predioAvisos = avisos.filter(a => a.id_predio === predio.id_predio);
+      // Discriminada por tipo (ordinária / extraordinária / outras
+      // situações) — pedido explícito do administrador, para nunca mais
+      // mostrar só um valor agregado sem dizer que tipo de dívida é.
       const quotasPendentesPorFracao = predioFracoes.map(f => {
         const pendentes = getPendentesReaisDaFracao(predioAvisos, f.id_fracao);
-        const valorPendente = pendentes.reduce((s, a) => s + (Number(a.valor) - (Number(a.valor_pago) || 0)), 0);
-        return { fracao_nome: f.fracao_nome, proprietario_nome: f.proprietario?.nome || "—", nMeses: pendentes.length, valorPendente: Math.round(valorPendente * 100) / 100 };
+        let ordinaria = 0, extraordinaria = 0, outras = 0;
+        pendentes.forEach(a => {
+          const valorPend = Number(a.valor) - (Number(a.valor_pago) || 0);
+          const tipo = classificarTipoDividaPendente(a);
+          if (tipo === "extraordinaria") extraordinaria += valorPend;
+          else if (tipo === "outras") outras += valorPend;
+          else ordinaria += valorPend;
+        });
+        ordinaria = Math.round(ordinaria * 100) / 100;
+        extraordinaria = Math.round(extraordinaria * 100) / 100;
+        outras = Math.round(outras * 100) / 100;
+        const valorPendente = Math.round((ordinaria + extraordinaria + outras) * 100) / 100;
+        return { fracao_nome: f.fracao_nome, proprietario_nome: f.proprietario?.nome || "—", nMeses: pendentes.length, valorPendente, ordinaria, extraordinaria, outras };
       }).filter(f => f.valorPendente > 0.005).sort((a, b) => b.valorPendente - a.valorPendente);
       const quotasPendentesTotal = Math.round(quotasPendentesPorFracao.reduce((s, f) => s + f.valorPendente, 0) * 100) / 100;
 
@@ -281,7 +337,8 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
         dividasFornecedoresTotal,
         saldoTotalContas,
         posicaoPatrimonial,
-        totalFracoes: fracoes.length
+        totalFracoes: fracoes.length,
+        anoSeguinte
       });
 
       setIsCompiling(false);
@@ -577,11 +634,13 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
                 <div className="flex space-x-2 no-print">
                   <button
                     onClick={() => {
-                      // Ordenado do maior para o menor valor — mais fácil de
-                      // ler numa apresentação de contas do que a ordem de
-                      // inserção no objeto.
+                      // Linhas de texto simples (sem discriminação em colunas) — usado só
+                      // para a rubrica "Receitas por Categoria", que continua como lista
+                      // (com a nota de adiantamento acrescentada quando aplicável).
                       const linhasOrdenadas = (obj: Record<string, number>) =>
-                        Object.entries(obj).sort((a, b) => b[1] - a[1]).map(([nome, val]) => `${nome}: ${formatCurrency(val)}`).join("\n") || "Sem despesas registadas neste período.";
+                        Object.entries(obj).sort((a, b) => b[1] - a[1]).map(([nome, val]) => `${nome}: ${formatCurrency(val)}`);
+
+                      const COL_VALOR_LARGO: { label: string; largura: number; alinhamento: "left" | "right" } = { label: "VALOR", largura: 52, alinhamento: "right" };
 
                       // Cada conta bancária é uma parte própria e autónoma do
                       // relatório — pedido explícito do administrador, para
@@ -592,19 +651,49 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
                       // fluxo (receitas−despesas) DESTE período — nunca se
                       // espera que sejam o mesmo número, e o relatório deixa
                       // isso explícito em vez de insinuar que deviam bater.
-                      const seccoesPorConta = (compiledReport.porConta || []).flatMap((c: any, idx: number) => ([
-                        {
-                          heading: `PARTE ${idx + 1} — ${c.isPrincipal ? "CONTA PRINCIPAL" : "CONTA POUPANÇA"}: ${c.banco}${c.tipo ? ` (${c.tipo})` : ""}`,
-                          content: `Saldo Atual Real da Conta (hoje): ${formatCurrency(c.saldoAtual)}\nReceitas do Período: ${formatCurrency(c.receitas)}\nDespesas do Período: ${formatCurrency(c.despesas)}\nResultado do Período (não é o saldo da conta — é só o fluxo deste período): ${formatCurrency(c.saldoPeriodo)}`
-                        },
-                        { heading: `Receitas por Categoria — ${c.banco}`, content: linhasOrdenadas(c.receitasPorCategoria) },
-                        { heading: `Despesas por Fornecedor — ${c.banco}`, content: linhasOrdenadas(c.despesasPorFornecedor) },
-                        { heading: `Despesas por Categoria — ${c.banco}`, content: linhasOrdenadas(c.despesasPorCategoria) }
-                      ]));
+                      //
+                      // "Despesas por Fornecedor" e "Despesas por Categoria" saem
+                      // agora como tabelas (coluna + valor alinhado à direita), em
+                      // vez de uma lista simples de texto — pedido explícito do
+                      // administrador para uma apresentação de contas mais
+                      // profissional.
+                      const seccoesPorConta = (compiledReport.porConta || []).flatMap((c: any, idx: number) => {
+                        const linhasReceitas = linhasOrdenadas(c.receitasPorCategoria);
+                        if (c.receitaAdiantadaProximoAno > 0.005) {
+                          linhasReceitas.push(`↳ Inclui ${formatCurrency(c.receitaAdiantadaProximoAno)} de mensalidades já pagas referentes a ${compiledReport.anoSeguinte} (adiantamento para o exercício seguinte, não é receita deste exercício)`);
+                        }
+                        const linhasFornecedor: string[][] = Object.entries(c.despesasPorFornecedor as Record<string, number>).sort((a, b) => b[1] - a[1]).map(([nome, val]) => [nome, formatCurrency(val)]);
+                        const linhasCategoria: string[][] = Object.entries(c.despesasPorCategoria as Record<string, number>).sort((a, b) => b[1] - a[1]).map(([cat, val]) => [cat, formatCurrency(val)]);
 
-                      const linhasQuotasPendentes = compiledReport.quotasPendentesPorFracao.length === 0
-                        ? "Nenhuma fração com quotas em dívida."
-                        : compiledReport.quotasPendentesPorFracao.map((f: any) => `Fração ${f.fracao_nome} — ${f.proprietario_nome} (${f.nMeses} mês(es)): ${formatCurrency(f.valorPendente)}`).join("\n");
+                        return [
+                          {
+                            heading: `PARTE ${idx + 1} — ${c.isPrincipal ? "CONTA PRINCIPAL" : "CONTA POUPANÇA"}: ${c.banco}${c.tipo ? ` (${c.tipo})` : ""}`,
+                            content: `Saldo Atual Real da Conta (hoje): ${formatCurrency(c.saldoAtual)}\nReceitas do Período: ${formatCurrency(c.receitas)}\nDespesas do Período: ${formatCurrency(c.despesas)}\nResultado do Período (não é o saldo da conta — é só o fluxo deste período): ${formatCurrency(c.saldoPeriodo)}`
+                          },
+                          { heading: `Receitas por Categoria — ${c.banco}`, content: linhasReceitas.length > 0 ? linhasReceitas : ["Sem receitas registadas neste período."] },
+                          linhasFornecedor.length === 0
+                            ? { heading: `Despesas por Fornecedor — ${c.banco}`, content: "Sem despesas registadas neste período." }
+                            : { heading: `Despesas por Fornecedor — ${c.banco}`, table: { colunas: [{ label: "FORNECEDOR", largura: 130, alinhamento: "left" as const }, COL_VALOR_LARGO], linhas: linhasFornecedor } },
+                          linhasCategoria.length === 0
+                            ? { heading: `Despesas por Categoria — ${c.banco}`, content: "Sem despesas registadas neste período." }
+                            : { heading: `Despesas por Categoria — ${c.banco}`, table: { colunas: [{ label: "CATEGORIA", largura: 130, alinhamento: "left" as const }, COL_VALOR_LARGO], linhas: linhasCategoria } }
+                        ];
+                      });
+
+                      // "Quotas de Condóminos Pendentes" sai agora como tabela,
+                      // discriminando se a dívida é de Quota Ordinária, Quota
+                      // Extraordinária ou Outras Situações (acerto de quota,
+                      // dívida avulsa de administração anterior, etc.) — pedido
+                      // explícito do administrador.
+                      const linhasQuotasPendentesTabela: string[][] = compiledReport.quotasPendentesPorFracao.map((f: any) => [
+                        f.fracao_nome,
+                        f.proprietario_nome,
+                        String(f.nMeses),
+                        f.ordinaria > 0.005 ? formatCurrency(f.ordinaria) : "—",
+                        f.extraordinaria > 0.005 ? formatCurrency(f.extraordinaria) : "—",
+                        f.outras > 0.005 ? formatCurrency(f.outras) : "—",
+                        formatCurrency(f.valorPendente)
+                      ]);
                       const linhasDividasFornecedores = compiledReport.dividasFornecedoresPendentesLista.length === 0
                         ? "Nenhuma dívida a fornecedores pendente."
                         : compiledReport.dividasFornecedoresPendentesLista.map((d: any) => `${d.fornecedor_nome} — ${d.descricao}${d.estado === "Paga Parcialmente" ? " (paga parcialmente)" : ""}: ${formatCurrency(d.valorPendente)}`).join("\n");
@@ -617,7 +706,23 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
                             heading: `Situação Patrimonial & Dívidas Pendentes (à data de hoje, ${new Date().toLocaleDateString("pt-PT")})`,
                             content: `Saldo em Contas (hoje): ${formatCurrency(compiledReport.saldoTotalContas)}\n+ Quotas de Condóminos a Receber: ${formatCurrency(compiledReport.quotasPendentesTotal)}\n− Dívidas a Fornecedores por Pagar: ${formatCurrency(compiledReport.dividasFornecedoresTotal)}\n= Posição Patrimonial: ${formatCurrency(compiledReport.posicaoPatrimonial)}`
                           },
-                          { heading: "Quotas de Condóminos Pendentes (por fração)", content: linhasQuotasPendentes },
+                          linhasQuotasPendentesTabela.length === 0
+                            ? { heading: "Quotas de Condóminos Pendentes (por fração)", content: "Nenhuma fração com quotas em dívida." }
+                            : {
+                                heading: "Quotas de Condóminos Pendentes (por fração)",
+                                table: {
+                                  colunas: [
+                                    { label: "FRAÇÃO", largura: 14, alinhamento: "left" as const },
+                                    { label: "PROPRIETÁRIO", largura: 46, alinhamento: "left" as const },
+                                    { label: "MESES", largura: 12, alinhamento: "right" as const },
+                                    { label: "QUOTA ORDINÁRIA", largura: 30, alinhamento: "right" as const },
+                                    { label: "QUOTA EXTRAORD.", largura: 32, alinhamento: "right" as const },
+                                    { label: "OUTRAS SITUAÇÕES", largura: 24, alinhamento: "right" as const },
+                                    { label: "TOTAL", largura: 24, alinhamento: "right" as const }
+                                  ],
+                                  linhas: linhasQuotasPendentesTabela
+                                }
+                              },
                           { heading: "Dívidas a Fornecedores Pendentes", content: linhasDividasFornecedores },
                           ...seccoesPorConta,
                           { heading: "Recomendações", content: gerarRecomendacoes(compiledReport).map(r => `• ${r.texto}`).join("\n\n") }
@@ -694,19 +799,47 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-                  <div className="bg-white p-3 rounded-lg border border-slate-200 space-y-1.5">
-                    <p className="text-[9px] font-bold text-slate-700 uppercase tracking-wider">
+                <div className="space-y-3 pt-1">
+                  {/* Discriminada por tipo de dívida (ordinária / extraordinária /
+                      outras situações, ex: acerto de quota) — pedido explícito do
+                      administrador, para nunca mais mostrar só um valor agregado
+                      sem dizer que tipo de dívida é cada um. */}
+                  <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
+                    <p className="text-[9px] font-bold text-slate-700 uppercase tracking-wider px-3 pt-3 pb-1.5">
                       Quotas de Condóminos Pendentes ({compiledReport.quotasPendentesPorFracao.length} fração(ões))
                     </p>
                     {compiledReport.quotasPendentesPorFracao.length === 0 ? (
-                      <p className="text-[10.5px] text-emerald-700 py-1">Nenhuma fração com quotas em dívida.</p>
-                    ) : compiledReport.quotasPendentesPorFracao.map((f: any) => (
-                      <div key={f.fracao_nome} className="flex justify-between text-[10.5px] text-slate-700">
-                        <span className="truncate pr-2">Fração {f.fracao_nome} — {f.proprietario_nome} ({f.nMeses} mês(es))</span>
-                        <span className="font-mono font-bold shrink-0 text-red-700">{formatCurrency(f.valorPendente)}</span>
+                      <p className="text-[10.5px] text-emerald-700 py-1 px-3 pb-3">Nenhuma fração com quotas em dívida.</p>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-[10.5px] text-left border-collapse">
+                          <thead>
+                            <tr className="bg-slate-50 border-y border-slate-200 text-slate-600 font-bold">
+                              <th className="p-2">Fração</th>
+                              <th className="p-2">Proprietário</th>
+                              <th className="p-2 text-center">Meses</th>
+                              <th className="p-2 text-right">Quota Ordinária</th>
+                              <th className="p-2 text-right">Quota Extraord.</th>
+                              <th className="p-2 text-right">Outras Situações</th>
+                              <th className="p-2 text-right">Total</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {compiledReport.quotasPendentesPorFracao.map((f: any) => (
+                              <tr key={f.fracao_nome} className="border-b border-slate-100 last:border-0">
+                                <td className="p-2 font-bold text-slate-700">{f.fracao_nome}</td>
+                                <td className="p-2 text-slate-600 truncate max-w-[160px]">{f.proprietario_nome}</td>
+                                <td className="p-2 text-center text-slate-600">{f.nMeses}</td>
+                                <td className="p-2 text-right font-mono text-slate-600">{f.ordinaria > 0.005 ? formatCurrency(f.ordinaria) : "—"}</td>
+                                <td className="p-2 text-right font-mono text-slate-600">{f.extraordinaria > 0.005 ? formatCurrency(f.extraordinaria) : "—"}</td>
+                                <td className="p-2 text-right font-mono text-slate-600">{f.outras > 0.005 ? formatCurrency(f.outras) : "—"}</td>
+                                <td className="p-2 text-right font-mono font-bold text-red-700">{formatCurrency(f.valorPendente)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
                       </div>
-                    ))}
+                    )}
                   </div>
                   <div className="bg-white p-3 rounded-lg border border-slate-200 space-y-1.5">
                     <p className="text-[9px] font-bold text-slate-700 uppercase tracking-wider">
@@ -772,24 +905,72 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
                         </div>
                         {Object.keys(c.receitasPorCategoria || {}).length > 0 && (
                           <div className="pt-1.5 border-t border-slate-100 space-y-1">
-                            <span className="text-[8.5px] font-bold text-slate-600 uppercase tracking-wider">Receitas por Categoria</span>
+                            <span className="text-[8.5px] font-bold text-slate-600 uppercase tracking-wider">Receitas por Categoria — {c.banco}</span>
                             {Object.entries(c.receitasPorCategoria as Record<string, number>).sort((a, b) => b[1] - a[1]).map(([nome, val]) => (
                               <div key={nome} className="flex justify-between text-[10.5px] text-slate-700">
                                 <span className="truncate pr-2">{nome}</span>
                                 <span className="font-mono font-bold shrink-0 text-emerald-700">{formatCurrency(val)}</span>
                               </div>
                             ))}
+                            {/* Mensalidades pagas adiantadamente referentes ao
+                                exercício seguinte — pedido explícito do
+                                administrador, para nunca mais ficarem escondidas
+                                dentro do total de "Quotas" recebidas, já que não
+                                são receita real deste exercício. */}
+                            {c.receitaAdiantadaProximoAno > 0.005 && (
+                              <div className="flex justify-between text-[10px] bg-amber-50 border border-amber-200 rounded-md px-2 py-1.5 mt-1 gap-2">
+                                <span className="text-amber-800 font-semibold leading-tight">
+                                  ↳ Inclui mensalidades já pagas referentes a {compiledReport.anoSeguinte} (adiantamento para o exercício seguinte)
+                                </span>
+                                <span className="font-mono font-bold shrink-0 text-amber-800">{formatCurrency(c.receitaAdiantadaProximoAno)}</span>
+                              </div>
+                            )}
                           </div>
                         )}
                         {Object.keys(c.despesasPorFornecedor || {}).length > 0 && (
-                          <div className="pt-1.5 border-t border-slate-100 space-y-1">
-                            <span className="text-[8.5px] font-bold text-slate-600 uppercase tracking-wider">Despesas por Fornecedor</span>
-                            {Object.entries(c.despesasPorFornecedor as Record<string, number>).sort((a, b) => b[1] - a[1]).map(([nome, val]) => (
-                              <div key={nome} className="flex justify-between text-[10.5px] text-slate-700">
-                                <span className="truncate pr-2">{nome}</span>
-                                <span className="font-mono font-bold shrink-0">{formatCurrency(val)}</span>
-                              </div>
-                            ))}
+                          <div className="pt-1.5 border-t border-slate-100">
+                            <span className="text-[8.5px] font-bold text-slate-600 uppercase tracking-wider block mb-1">Despesas por Fornecedor — {c.banco}</span>
+                            <div className="overflow-x-auto rounded-md border border-slate-100">
+                              <table className="w-full text-[10px] text-left border-collapse">
+                                <thead>
+                                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
+                                    <th className="p-1.5">Fornecedor</th>
+                                    <th className="p-1.5 text-right">Valor</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {Object.entries(c.despesasPorFornecedor as Record<string, number>).sort((a, b) => b[1] - a[1]).map(([nome, val]) => (
+                                    <tr key={nome} className="border-b border-slate-100 last:border-0">
+                                      <td className="p-1.5 text-slate-700 truncate max-w-[150px]">{nome}</td>
+                                      <td className="p-1.5 text-right font-mono font-bold text-slate-800">{formatCurrency(val)}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+                        )}
+                        {Object.keys(c.despesasPorCategoria || {}).length > 0 && (
+                          <div className="pt-1.5 border-t border-slate-100">
+                            <span className="text-[8.5px] font-bold text-slate-600 uppercase tracking-wider block mb-1">Despesas por Categoria — {c.banco}</span>
+                            <div className="overflow-x-auto rounded-md border border-slate-100">
+                              <table className="w-full text-[10px] text-left border-collapse">
+                                <thead>
+                                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
+                                    <th className="p-1.5">Categoria</th>
+                                    <th className="p-1.5 text-right">Valor</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {Object.entries(c.despesasPorCategoria as Record<string, number>).sort((a, b) => b[1] - a[1]).map(([cat, val]) => (
+                                    <tr key={cat} className="border-b border-slate-100 last:border-0">
+                                      <td className="p-1.5 text-slate-700">{cat}</td>
+                                      <td className="p-1.5 text-right font-mono font-bold text-slate-800">{formatCurrency(val)}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
                           </div>
                         )}
                       </div>

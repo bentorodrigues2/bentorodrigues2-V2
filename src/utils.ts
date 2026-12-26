@@ -516,7 +516,18 @@ export async function exportToXLS(filename: string, headers: string[], rows: str
 
 export async function generateAndDownloadPdf(
   title: string,
-  sections: { heading?: string; content: string | string[] }[],
+  sections: {
+    heading?: string;
+    content?: string | string[];
+    // Tabela desenhada à mão (mesmo estilo de exportarTabelaParaPDF, mas
+    // embutida no corpo do relatório em vez de um PDF próprio) — para
+    // rubricas que precisam de colunas alinhadas (ex: "Despesas por
+    // Fornecedor") em vez de uma lista de texto simples. Larguras em mm,
+    // devem somar ~182 (a largura de conteúdo já usada pelo resto desta
+    // função, entre as margens de 14mm de cada lado de uma página A4
+    // retrato). Quando presente, "content" é ignorado nessa secção.
+    table?: { colunas: { label: string; largura: number; alinhamento?: "left" | "right" }[]; linhas: string[][] };
+  }[],
   fileName: string,
   metadata?: { label: string; value: string }[],
   // Bloco opcional de identificação da Administração + assinatura digital no
@@ -581,11 +592,66 @@ export async function generateAndDownloadPdf(
         y += 6;
       }
 
+      if (sec.table) {
+        const { colunas, linhas } = sec.table;
+        const margemEsquerda = 14;
+        const alturaLinhaTabela = 5.5;
+        const larguraTotal = colunas.reduce((s, c) => s + c.largura, 0);
+
+        const desenharCabecalhoTabela = () => {
+          doc.setFillColor(15, 23, 42);
+          doc.rect(margemEsquerda, y, larguraTotal, alturaLinhaTabela, "F");
+          doc.setFont("helvetica", "bold");
+          doc.setFontSize(7);
+          doc.setTextColor(255, 255, 255);
+          let x = margemEsquerda;
+          colunas.forEach(c => {
+            doc.text(c.label, c.alinhamento === "right" ? x + c.largura - 1.5 : x + 1.5, y + 3.8, { align: c.alinhamento === "right" ? "right" : "left" });
+            x += c.largura;
+          });
+          y += alturaLinhaTabela;
+        };
+
+        if (y + alturaLinhaTabela > 270) {
+          doc.addPage();
+          addPdfWatermark(doc);
+          y = 20;
+        }
+        desenharCabecalhoTabela();
+
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(7);
+        linhas.forEach((linha, idx) => {
+          if (y + alturaLinhaTabela > 270) {
+            doc.addPage();
+            addPdfWatermark(doc);
+            y = 20;
+            desenharCabecalhoTabela();
+          }
+          if (idx % 2 === 1) {
+            doc.setFillColor(248, 250, 252);
+            doc.rect(margemEsquerda, y, larguraTotal, alturaLinhaTabela, "F");
+          }
+          doc.setTextColor(30, 41, 59);
+          let x = margemEsquerda;
+          linha.forEach((valor, i) => {
+            const largura = colunas[i]?.largura || 20;
+            const alinhado = colunas[i]?.alinhamento === "right";
+            const texto = doc.splitTextToSize(String(valor ?? ""), largura - 3)[0] || "";
+            doc.text(texto, alinhado ? x + largura - 1.5 : x + 1.5, y + 3.8, { align: alinhado ? "right" : "left" });
+            x += largura;
+          });
+          y += alturaLinhaTabela;
+        });
+        y += 4;
+        continue;
+      }
+
       doc.setFont("helvetica", "normal");
       doc.setFontSize(8.5);
       doc.setTextColor(15, 23, 42);
 
-      const items = Array.isArray(sec.content) ? sec.content : [sec.content];
+      const items = Array.isArray(sec.content) ? sec.content : [sec.content || ""];
       for (const item of items) {
         if (y > 265) {
           doc.addPage();
