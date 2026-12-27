@@ -660,7 +660,12 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
                       const seccoesPorConta = (compiledReport.porConta || []).flatMap((c: any, idx: number) => {
                         const linhasReceitas = linhasOrdenadas(c.receitasPorCategoria);
                         if (c.receitaAdiantadaProximoAno > 0.005) {
-                          linhasReceitas.push(`↳ Inclui ${formatCurrency(c.receitaAdiantadaProximoAno)} de mensalidades já pagas referentes a ${compiledReport.anoSeguinte} (adiantamento para o exercício seguinte, não é receita deste exercício)`);
+                          // "↳" (seta Unicode) não existe no conjunto de
+                          // caracteres das fontes base do jsPDF (Helvetica) —
+                          // confirmado em produção: fazia o texto sair
+                          // completamente desalinhado, letra a letra, com um
+                          // símbolo estranho no início. Usa-se só texto comum.
+                          linhasReceitas.push(`Nota: inclui ${formatCurrency(c.receitaAdiantadaProximoAno)} de mensalidades já pagas referentes a ${compiledReport.anoSeguinte} (adiantamento para o exercício seguinte, não é receita deste exercício)`);
                         }
                         const linhasFornecedor: string[][] = Object.entries(c.despesasPorFornecedor as Record<string, number>).sort((a, b) => b[1] - a[1]).map(([nome, val]) => [nome, formatCurrency(val)]);
                         const linhasCategoria: string[][] = Object.entries(c.despesasPorCategoria as Record<string, number>).sort((a, b) => b[1] - a[1]).map(([cat, val]) => [cat, formatCurrency(val)]);
@@ -712,13 +717,13 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
                                 heading: "Quotas de Condóminos Pendentes (por fração)",
                                 table: {
                                   colunas: [
-                                    { label: "FRAÇÃO", largura: 14, alinhamento: "left" as const },
-                                    { label: "PROPRIETÁRIO", largura: 46, alinhamento: "left" as const },
+                                    { label: "FRAÇÃO", largura: 12, alinhamento: "left" as const },
+                                    { label: "PROPRIETÁRIO", largura: 42, alinhamento: "left" as const },
                                     { label: "MESES", largura: 12, alinhamento: "right" as const },
                                     { label: "QUOTA ORDINÁRIA", largura: 30, alinhamento: "right" as const },
-                                    { label: "QUOTA EXTRAORD.", largura: 32, alinhamento: "right" as const },
-                                    { label: "OUTRAS SITUAÇÕES", largura: 24, alinhamento: "right" as const },
-                                    { label: "TOTAL", largura: 24, alinhamento: "right" as const }
+                                    { label: "QUOTA EXTRAORD.", largura: 30, alinhamento: "right" as const },
+                                    { label: "OUTROS", largura: 26, alinhamento: "right" as const },
+                                    { label: "TOTAL", largura: 30, alinhamento: "right" as const }
                                   ],
                                   linhas: linhasQuotasPendentesTabela
                                 }
@@ -820,7 +825,7 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
                               <th className="p-2 text-center">Meses</th>
                               <th className="p-2 text-right">Quota Ordinária</th>
                               <th className="p-2 text-right">Quota Extraord.</th>
-                              <th className="p-2 text-right">Outras Situações</th>
+                              <th className="p-2 text-right">Outros</th>
                               <th className="p-2 text-right">Total</th>
                             </tr>
                           </thead>

@@ -606,7 +606,13 @@ export async function generateAndDownloadPdf(
           doc.setTextColor(255, 255, 255);
           let x = margemEsquerda;
           colunas.forEach(c => {
-            doc.text(c.label, c.alinhamento === "right" ? x + c.largura - 1.5 : x + 1.5, y + 3.8, { align: c.alinhamento === "right" ? "right" : "left" });
+            // Sem isto, um título de coluna mais comprido do que a própria
+            // coluna (ex: "OUTRAS SITUAÇÕES" numa coluna estreita) escrevia-se
+            // por cima da coluna vizinha em vez de ser cortado — bug real
+            // confirmado num relatório já gerado, com dois títulos colados
+            // sem espaço nenhum entre eles.
+            const textoTitulo = doc.splitTextToSize(c.label, c.largura - 3)[0] || "";
+            doc.text(textoTitulo, c.alinhamento === "right" ? x + c.largura - 1.5 : x + 1.5, y + 3.8, { align: c.alinhamento === "right" ? "right" : "left" });
             x += c.largura;
           });
           y += alturaLinhaTabela;
