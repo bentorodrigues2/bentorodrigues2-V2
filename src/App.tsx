@@ -1550,21 +1550,13 @@ export default function App() {
                   <img src="/modulos/59-recibo.png" alt="Recibos" className="w-4 h-4 object-contain shrink-0" />
                   <span>Emissão de Recibos</span>
                 </button>
-                <button
-                  onClick={() => {
-                    setActiveSection("financeiro_relatorios");
-                    setViewMode("BROWSER");
-                    setIaInitialTab(undefined);
-                  }}
-                  className={`w-full text-left px-3 py-2 text-[13px] rounded-md transition-all cursor-pointer flex items-center gap-2 ${
-                    activeSection === "financeiro_relatorios"
-                      ? "bg-emerald-500/20 text-emerald-300 font-bold border-l-2 border-emerald-400 pl-2.5"
-                      : "text-slate-600 hover:text-white hover:bg-slate-800/30"
-                  }`}
-                >
-                  <img src="/modulos/25-relatorio.png" alt="Relatórios" className="w-4 h-4 object-contain shrink-0" />
-                  <span>Relatórios de Dívidas</span>
-                </button>
+                {/* --- RELATÓRIOS --- */}
+                {/* Grupo próprio, criado a pedido explícito do administrador
+                    ("torna o acesso aos relatórios mais intuitivo, está
+                    muito confusa") — antes estes 4 ecrãs de relatório/
+                    consulta estavam espalhados por "Configuração" e
+                    "Extratos", sem relação visual entre eles. */}
+                <span className="block px-3 pt-2.5 pb-0.5 text-[9px] font-black uppercase tracking-widest text-slate-600">Relatórios</span>
                 <button
                   onClick={() => {
                     setActiveSection("relatorios_automaticos");
@@ -1579,6 +1571,51 @@ export default function App() {
                 >
                   <i className="fa-solid fa-file-invoice-dollar text-emerald-400 text-xs"></i>
                   <span>Relatórios Financeiros (Prestação de Contas)</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setActiveSection("financeiro_relatorios");
+                    setViewMode("BROWSER");
+                    setIaInitialTab(undefined);
+                  }}
+                  className={`w-full text-left px-3 py-2 text-[13px] rounded-md transition-all cursor-pointer flex items-center gap-2 ${
+                    activeSection === "financeiro_relatorios"
+                      ? "bg-emerald-500/20 text-emerald-300 font-bold border-l-2 border-emerald-400 pl-2.5"
+                      : "text-slate-600 hover:text-white hover:bg-slate-800/30"
+                  }`}
+                >
+                  <img src="/modulos/25-relatorio.png" alt="Relatórios" className="w-4 h-4 object-contain shrink-0" />
+                  <span>Relatórios de Dívidas (por Condómino)</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setActiveSection("financeiro_extratos");
+                    setViewMode("BROWSER");
+                    setIaInitialTab(undefined);
+                  }}
+                  className={`w-full text-left px-3 py-2 text-[13px] rounded-md transition-all cursor-pointer flex items-center gap-2 ${
+                    activeSection === "financeiro_extratos"
+                      ? "bg-emerald-500/20 text-emerald-300 font-bold border-l-2 border-emerald-400 pl-2.5"
+                      : "text-slate-600 hover:text-white hover:bg-slate-800/30"
+                  }`}
+                >
+                  <img src="/modulos/64-saldo.png" alt="Extrato" className="w-4 h-4 object-contain shrink-0" />
+                  <span>Extrato de Dívidas e Saldo</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setActiveSection("financeiro_mapa_pagamentos");
+                    setViewMode("BROWSER");
+                    setIaInitialTab(undefined);
+                  }}
+                  className={`w-full text-left px-3 py-2 text-[13px] rounded-md transition-all cursor-pointer flex items-center gap-2 ${
+                    activeSection === "financeiro_mapa_pagamentos"
+                      ? "bg-emerald-500/20 text-emerald-300 font-bold border-l-2 border-emerald-400 pl-2.5"
+                      : "text-slate-600 hover:text-white hover:bg-slate-800/30"
+                  }`}
+                >
+                  <i className="fa-solid fa-table-cells text-emerald-400 text-xs"></i>
+                  <span>Mapa de Pagamentos</span>
                 </button>
 
                 {/* --- MOVIMENTOS --- */}
@@ -1667,38 +1704,6 @@ export default function App() {
                   <span>Fundo de Reserva</span>
                 </button>
 
-                {/* --- EXTRATOS --- */}
-                <span className="block px-3 pt-2.5 pb-0.5 text-[9px] font-black uppercase tracking-widest text-slate-600">Extratos</span>
-                <button
-                  onClick={() => {
-                    setActiveSection("financeiro_extratos");
-                    setViewMode("BROWSER");
-                    setIaInitialTab(undefined);
-                  }}
-                  className={`w-full text-left px-3 py-2 text-[13px] rounded-md transition-all cursor-pointer flex items-center gap-2 ${
-                    activeSection === "financeiro_extratos"
-                      ? "bg-emerald-500/20 text-emerald-300 font-bold border-l-2 border-emerald-400 pl-2.5"
-                      : "text-slate-600 hover:text-white hover:bg-slate-800/30"
-                  }`}
-                >
-                  <img src="/modulos/64-saldo.png" alt="Extrato" className="w-4 h-4 object-contain shrink-0" />
-                  <span>Extrato de Dívidas e Saldo</span>
-                </button>
-                <button
-                  onClick={() => {
-                    setActiveSection("financeiro_mapa_pagamentos");
-                    setViewMode("BROWSER");
-                    setIaInitialTab(undefined);
-                  }}
-                  className={`w-full text-left px-3 py-2 text-[13px] rounded-md transition-all cursor-pointer flex items-center gap-2 ${
-                    activeSection === "financeiro_mapa_pagamentos"
-                      ? "bg-emerald-500/20 text-emerald-300 font-bold border-l-2 border-emerald-400 pl-2.5"
-                      : "text-slate-600 hover:text-white hover:bg-slate-800/30"
-                  }`}
-                >
-                  <i className="fa-solid fa-table-cells text-emerald-400 text-xs"></i>
-                  <span>Mapa de Pagamentos</span>
-                </button>
               </div>
             )}
           </div>
