@@ -136,7 +136,7 @@ async function obterProprietarioDaFracao(id_fracao) {
 async function obterQuotaMensalEstabelecidaFracao(id_fracao) {
   const { data: avisos } = await supabase
     .from("avisos")
-    .select("valor, vencimento, id_aviso")
+    .select("valor, vencimento, id_aviso, descricao")
     .eq("id_fracao", id_fracao)
     .eq("tipo", "Quota Ordinária")
     .not("descricao", "ilike", "%administração anterior%")
@@ -148,8 +148,24 @@ async function obterQuotaMensalEstabelecidaFracao(id_fracao) {
   const mesMaisRecente = (maisRecente.vencimento || "").slice(0, 7);
   if (!mesMaisRecente) return null;
 
-  const totalMes = avisos
-    .filter((a) => (a.vencimento || "").slice(0, 7) === mesMaisRecente)
+  const avisosDoMes = avisos.filter((a) => (a.vencimento || "").slice(0, 7) === mesMaisRecente);
+
+  // Uma "Diferença de Quota" cujo valor-alvo ("...para X€") já coincide com o
+  // valor de outro aviso do mesmo mês está duplicada: o aumento já foi
+  // aplicado diretamente ao aviso base, pelo que somar a diferença outra vez
+  // duplicaria o aumento (bug real encontrado nas frações P e F, dez/2026).
+  const diferencaJaRefletida = (aviso) => {
+    const match = /para\s+([\d.,]+)\s*€/i.exec(aviso.descricao || "");
+    if (!match) return false;
+    const alvo = Number(match[1].replace(",", "."));
+    if (!Number.isFinite(alvo)) return false;
+    return avisosDoMes.some(
+      (outro) => outro.id_aviso !== aviso.id_aviso && Math.abs(Number(outro.valor || 0) - alvo) < 0.02
+    );
+  };
+
+  const totalMes = avisosDoMes
+    .filter((a) => !diferencaJaRefletida(a))
     .reduce((soma, a) => soma + Number(a.valor || 0), 0);
 
   return Math.round(totalMes * 100) / 100;
