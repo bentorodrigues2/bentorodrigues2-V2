@@ -197,6 +197,14 @@ export function FinanceiroAvancado({
       if ((mapaTipo === "extraordinaria") !== ehExtra) return;
       const dAtual = mesReferenciaAviso(a);
       if (isNaN(dAtual.getTime())) return;
+      // Quota Extraordinária é um nº finito de prestações de uma obra/projeto
+      // aprovado — ao contrário da Ordinária, não "continua" de ano para
+      // ano. Sem este filtro, uma obra já terminada (ex: Requalificação do
+      // Telhado, última prestação em set/2026) continuava a aparecer como
+      // "quota atual" em 2027 e seguintes, só por ser o aviso mais recente
+      // de qualquer ano — dando a sensação de haver uma extraordinária em
+      // curso quando não há nada aprovado/previsto para esse ano.
+      if (mapaTipo === "extraordinaria" && dAtual.getFullYear() !== mapaAno) return;
       const chave = `${a.id_fracao}|${dAtual.getFullYear()}-${dAtual.getMonth()}`;
       const existente = porFracaoMes[chave];
       const desc = String(a.descricao || "");
@@ -222,7 +230,7 @@ export function FinanceiroAvancado({
       }
     });
     return mapa;
-  }, [predioAvisos, mapaTipo]);
+  }, [predioAvisos, mapaTipo, mapaAno]);
 
   // Célula em edição identificada por uma chave própria — "quota|<idFracao>"
   // para a coluna de referência, "mes|<idFracao>|<mIdx>" para uma célula de
