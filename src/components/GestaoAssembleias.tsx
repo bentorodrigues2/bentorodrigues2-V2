@@ -433,6 +433,10 @@ Com os meus cumprimentos,
         alert("❌ Não foi possível guardar a convocatória no Supabase — a ligação pode ter falhado. Tente novamente; se persistir, verifique a ligação à internet antes de sair deste ecrã.");
         return;
       }
+      // Para o botão "Disparar Email" (notificarPorEmail) já apontar para
+      // esta reunião — que passa a ser a fonte dos dados a enviar — em vez
+      // de depender de o utilizador selecionar manualmente o cartão na lista.
+      setSelectedMeetingId(nova.id_reuniao);
 
       // Auto-arquivar Convocatória Oficial no Arquivo Digital (Pasta 'Atas & Convocatórias')
       if (onAddDocumento) {
@@ -681,6 +685,17 @@ Com os meus cumprimentos,
   };
 
   const notificarPorEmail = () => {
+    // Tem de usar a reunião REALMENTE guardada (activeMeeting) — nunca as
+    // variáveis soltas do formulário (tema/data/hora/ordensTrabalho/etc),
+    // porque estas são limpas logo a seguir a agendar (ver submeterForm) e
+    // ficavam a cair nos valores por omissão (20:30h, ordem de trabalhos
+    // genérica de 3 pontos), divergindo do que fica guardado e mostrado na
+    // plataforma para essa assembleia.
+    if (!activeMeeting) {
+      alert("Selecione, na lista de assembleias, a reunião para a qual quer enviar a convocatória por email.");
+      return;
+    }
+
     const destinatarios = predioFracoes
       .map(f => ({ email: f.proprietario?.email, nome: f.proprietario?.nome || f.fracao_nome }))
       .filter((d): d is { email: string; nome: string } => Boolean(d.email));
@@ -690,18 +705,7 @@ Com os meus cumprimentos,
       return;
     }
 
-    const reuniaoParaEnvio: Reuniao = {
-      id_reuniao: activeMeeting?.id_reuniao || "temp",
-      id_predio: predio.id_predio,
-      tema: tema || "Assembleia Geral de Condóminos",
-      data: data || formatDatePT(new Date().toISOString()),
-      hora: hora || "20:30",
-      ordens_trabalho: ordensTrabalho || "1. Apreciação e votação do Relatório e Contas;\n2. Aprovação do Orçamento;\n3. Assuntos Gerais.",
-      estado: "Agendada",
-      isVideoconferencia,
-      plataformaVideoconferencia: plataformaVideo,
-      linkVideoconferencia: linkVideo
-    };
+    const reuniaoParaEnvio: Reuniao = activeMeeting;
 
     triggerSendReaction("email", `A enviar convocatórias para ${destinatarios.length} condómino(s)...`, async () => {
       try {
