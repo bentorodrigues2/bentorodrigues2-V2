@@ -76,6 +76,7 @@ const PWASimulator = lazy(() => import("./components/PWASimulator").then(m => ({
 const FichaEmpresaGestora = lazy(() => import("./components/FichaEmpresaGestora").then(m => ({ default: m.FichaEmpresaGestora })));
 const GestaoFundoReserva = lazy(() => import("./components/GestaoFundoReserva").then(m => ({ default: m.GestaoFundoReserva })));
 const GestaoRelatorios = lazy(() => import("./components/GestaoRelatorios").then(m => ({ default: m.GestaoRelatorios })));
+const CentralRelatorios = lazy(() => import("./components/CentralRelatorios").then(m => ({ default: m.CentralRelatorios })));
 const ContabilidadeInterna = lazy(() => import("./components/ContabilidadeInterna").then(m => ({ default: m.ContabilidadeInterna })));
 const AuditoriaInterna = lazy(() => import("./components/AuditoriaInterna").then(m => ({ default: m.AuditoriaInterna })));
 const GestaoManutencaoIntervencoes = lazy(() => import("./components/GestaoManutencaoIntervencoes").then(m => ({ default: m.GestaoManutencaoIntervencoes })));
@@ -458,7 +459,7 @@ export default function App() {
 
   // Sincronização automática para manter aberto o menu Área Financeira quando uma das suas secções está ativa
   useEffect(() => {
-    if (["quotas_orcamento", "movimentos", "financeiro_recibos", "financeiro_relatorios", "relatorios_automaticos", "contabilidade_interna", "financeiro_extratos", "financeiro_mapa_pagamentos", "conciliacao", "ocr_faturas", "configuracao_arranque", "arranque_saldos", "saldos_iniciais", "contas", "fundo_reserva"].includes(activeSection)) {
+    if (["quotas_orcamento", "movimentos", "financeiro_recibos", "central_relatorios", "financeiro_relatorios", "relatorios_automaticos", "contabilidade_interna", "financeiro_extratos", "financeiro_mapa_pagamentos", "conciliacao", "ocr_faturas", "configuracao_arranque", "arranque_saldos", "saldos_iniciais", "contas", "fundo_reserva"].includes(activeSection)) {
       setOpenMenuFinanceiro(true);
     }
   }, [activeSection]);
@@ -1434,14 +1435,14 @@ export default function App() {
               id="sidebar-item-financeiro"
               onClick={() => {
                 setOpenMenuFinanceiro(!openMenuFinanceiro);
-                if (!["quotas_orcamento", "movimentos", "financeiro_recibos", "financeiro_relatorios", "relatorios_automaticos", "contabilidade_interna", "financeiro_extratos", "financeiro_mapa_pagamentos", "conciliacao", "ocr_faturas", "configuracao_arranque", "arranque_saldos", "contas", "fundo_reserva"].includes(activeSection)) {
+                if (!["quotas_orcamento", "movimentos", "financeiro_recibos", "central_relatorios", "financeiro_relatorios", "relatorios_automaticos", "contabilidade_interna", "financeiro_extratos", "financeiro_mapa_pagamentos", "conciliacao", "ocr_faturas", "configuracao_arranque", "arranque_saldos", "contas", "fundo_reserva"].includes(activeSection)) {
                   setActiveSection("configuracao_arranque");
                 }
                 setViewMode("BROWSER");
                 setIaInitialTab(undefined);
               }}
               className={`w-full text-left px-3.5 py-3 text-sm font-bold rounded-lg transition-all cursor-pointer flex items-center justify-between gap-2.5 ${
-                ["quotas_orcamento", "movimentos", "financeiro_recibos", "financeiro_relatorios", "relatorios_automaticos", "contabilidade_interna", "financeiro_extratos", "financeiro_mapa_pagamentos", "conciliacao", "ocr_faturas", "configuracao_arranque", "arranque_saldos", "contas", "fundo_reserva"].includes(activeSection) 
+                ["quotas_orcamento", "movimentos", "financeiro_recibos", "central_relatorios", "financeiro_relatorios", "relatorios_automaticos", "contabilidade_interna", "financeiro_extratos", "financeiro_mapa_pagamentos", "conciliacao", "ocr_faturas", "configuracao_arranque", "arranque_saldos", "contas", "fundo_reserva"].includes(activeSection)
                   ? "bg-emerald-600 text-white font-extrabold shadow-sm border border-emerald-500" 
                   : "text-slate-600 hover:text-white hover:bg-slate-800/30"
               }`}
@@ -1551,71 +1552,30 @@ export default function App() {
                   <span>Emissão de Recibos</span>
                 </button>
                 {/* --- RELATÓRIOS --- */}
-                {/* Grupo próprio, criado a pedido explícito do administrador
-                    ("torna o acesso aos relatórios mais intuitivo, está
-                    muito confusa") — antes estes 4 ecrãs de relatório/
-                    consulta estavam espalhados por "Configuração" e
-                    "Extratos", sem relação visual entre eles. */}
+                {/* Um único acesso para todos os relatórios/consultas
+                    financeiras — pedido explícito do administrador ("cria
+                    apenas um separador Relatórios financeiros onde constem
+                    todos os relatórios, no interior cria um card para cada
+                    relatório"), depois de o agrupamento anterior (4 botões
+                    soltos aqui mesmo) ainda ter ficado pouco intuitivo. Os
+                    ecrãs em si (GestaoRelatorios, FinanceiroAvancado nas
+                    suas 3 abas, Quotas & Orçamento) não mudaram — só passam
+                    a ser escolhidos a partir de CentralRelatorios.tsx. */}
                 <span className="block px-3 pt-2.5 pb-0.5 text-[9px] font-black uppercase tracking-widest text-slate-600">Relatórios</span>
                 <button
                   onClick={() => {
-                    setActiveSection("relatorios_automaticos");
+                    setActiveSection("central_relatorios");
                     setViewMode("BROWSER");
                     setIaInitialTab(undefined);
                   }}
                   className={`w-full text-left px-3 py-2 text-[13px] rounded-md transition-all cursor-pointer flex items-center gap-2 ${
-                    activeSection === "relatorios_automaticos"
+                    activeSection === "central_relatorios"
                       ? "bg-emerald-500/20 text-emerald-300 font-bold border-l-2 border-emerald-400 pl-2.5"
                       : "text-slate-600 hover:text-white hover:bg-slate-800/30"
                   }`}
                 >
-                  <i className="fa-solid fa-file-invoice-dollar text-emerald-400 text-xs"></i>
-                  <span>Relatórios Financeiros (Prestação de Contas)</span>
-                </button>
-                <button
-                  onClick={() => {
-                    setActiveSection("financeiro_relatorios");
-                    setViewMode("BROWSER");
-                    setIaInitialTab(undefined);
-                  }}
-                  className={`w-full text-left px-3 py-2 text-[13px] rounded-md transition-all cursor-pointer flex items-center gap-2 ${
-                    activeSection === "financeiro_relatorios"
-                      ? "bg-emerald-500/20 text-emerald-300 font-bold border-l-2 border-emerald-400 pl-2.5"
-                      : "text-slate-600 hover:text-white hover:bg-slate-800/30"
-                  }`}
-                >
-                  <img src="/modulos/25-relatorio.png" alt="Relatórios" className="w-4 h-4 object-contain shrink-0" />
-                  <span>Relatórios de Dívidas (por Condómino)</span>
-                </button>
-                <button
-                  onClick={() => {
-                    setActiveSection("financeiro_extratos");
-                    setViewMode("BROWSER");
-                    setIaInitialTab(undefined);
-                  }}
-                  className={`w-full text-left px-3 py-2 text-[13px] rounded-md transition-all cursor-pointer flex items-center gap-2 ${
-                    activeSection === "financeiro_extratos"
-                      ? "bg-emerald-500/20 text-emerald-300 font-bold border-l-2 border-emerald-400 pl-2.5"
-                      : "text-slate-600 hover:text-white hover:bg-slate-800/30"
-                  }`}
-                >
-                  <img src="/modulos/64-saldo.png" alt="Extrato" className="w-4 h-4 object-contain shrink-0" />
-                  <span>Extrato de Dívidas e Saldo</span>
-                </button>
-                <button
-                  onClick={() => {
-                    setActiveSection("financeiro_mapa_pagamentos");
-                    setViewMode("BROWSER");
-                    setIaInitialTab(undefined);
-                  }}
-                  className={`w-full text-left px-3 py-2 text-[13px] rounded-md transition-all cursor-pointer flex items-center gap-2 ${
-                    activeSection === "financeiro_mapa_pagamentos"
-                      ? "bg-emerald-500/20 text-emerald-300 font-bold border-l-2 border-emerald-400 pl-2.5"
-                      : "text-slate-600 hover:text-white hover:bg-slate-800/30"
-                  }`}
-                >
-                  <i className="fa-solid fa-table-cells text-emerald-400 text-xs"></i>
-                  <span>Mapa de Pagamentos</span>
+                  <i className="fa-solid fa-chart-pie text-emerald-400 text-xs"></i>
+                  <span>Relatórios Financeiros</span>
                 </button>
 
                 {/* --- MOVIMENTOS --- */}
@@ -2713,6 +2673,7 @@ export default function App() {
                 {activeSection === "quotas_orcamento" && "Quotas & Orçamento Anual"}
                 {activeSection === "movimentos" && "Registo de Movimentos Financeiros"}
                 {activeSection === "financeiro_recibos" && "Emissão de Recibos Manuais (100% Editável)"}
+                {activeSection === "central_relatorios" && "Relatórios Financeiros"}
                 {activeSection === "financeiro_relatorios" && "Relatórios de Dívidas (por Condómino & Pro Condomínio)"}
                 {activeSection === "financeiro_mapa_pagamentos" && "Mapa de Pagamentos por Fração & Mês"}
                 {activeSection === "relatorios_automaticos" && "Relatórios Financeiros (Prestação de Contas)"}
@@ -2968,6 +2929,16 @@ export default function App() {
               setFornecedores={setFornecedores}
               onAddDocumento={handleAddDocumento}
               loggedUser={loggedUser}
+            />
+          )}
+
+          {activeSection === "central_relatorios" && (
+            <CentralRelatorios
+              onSelectSection={(s) => {
+                setActiveSection(s);
+                setViewMode("BROWSER");
+                setIaInitialTab(undefined);
+              }}
             />
           )}
 
