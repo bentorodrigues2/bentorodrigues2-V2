@@ -527,6 +527,15 @@ export async function generateAndDownloadPdf(
     // função, entre as margens de 14mm de cada lado de uma página A4
     // retrato). Quando presente, "content" é ignorado nessa secção.
     table?: { colunas: { label: string; largura: number; alinhamento?: "left" | "right" }[]; linhas: string[][] };
+    // Gráficos de repartição (barras horizontais + um "donut" de eficiência),
+    // desenhados à mão com jsPDF — réplica, em PDF, do bloco "Gráficos de
+    // Repartição de Despesas" já existente no ecrã do Relatório Financeiro
+    // (GestaoRelatorios.tsx), pedido explícito do administrador ("quero o
+    // pdf... tal como ele aparece na plataforma, com gráficos").
+    barras?: {
+      itens: { label: string; valorTexto: string; pct: number }[];
+      eficiencia?: { pct: number; descricao: string };
+    };
   }[],
   fileName: string,
   metadata?: { label: string; value: string }[],
@@ -590,6 +599,88 @@ export async function generateAndDownloadPdf(
         doc.setTextColor(4, 120, 87);
         doc.text(sec.heading, 14, y);
         y += 6;
+      }
+
+      if (sec.barras) {
+        const { itens, eficiencia } = sec.barras;
+        const margemEsquerda = 14;
+        const larguraBarra = 110;
+
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(7.5);
+        doc.setTextColor(71, 85, 105);
+        doc.text("DESPESAS POR CATEGORIA", margemEsquerda, y);
+        y += 5;
+
+        itens.forEach(item => {
+          if (y + 8 > 270) {
+            doc.addPage();
+            addPdfWatermark(doc);
+            y = 20;
+          }
+          doc.setFont("helvetica", "normal");
+          doc.setFontSize(7.5);
+          doc.setTextColor(51, 65, 85);
+          doc.text(item.label, margemEsquerda, y);
+          doc.setFont("helvetica", "bold");
+          doc.text(`${item.valorTexto} (${item.pct.toFixed(0)}%)`, margemEsquerda + larguraBarra, y, { align: "right" });
+          y += 1.5;
+          doc.setFillColor(226, 232, 240);
+          doc.roundedRect(margemEsquerda, y, larguraBarra, 2.2, 1.1, 1.1, "F");
+          const larguraPreenchida = Math.max(0, Math.min(100, item.pct)) / 100 * larguraBarra;
+          if (larguraPreenchida > 0.5) {
+            doc.setFillColor(37, 99, 235);
+            doc.roundedRect(margemEsquerda, y, larguraPreenchida, 2.2, 1.1, 1.1, "F");
+          }
+          y += 5.5;
+        });
+
+        // "Donut" de eficiência — desenhado como fatias triangulares de 1º a
+        // partir do centro (jsPDF não tem um primitivo nativo de arco
+        // preenchido), com um círculo branco por cima a abrir o "buraco" do
+        // donut, réplica do anel azul mostrado no ecrã.
+        if (eficiencia) {
+          const cx = margemEsquerda + larguraBarra + 30;
+          const cyTopo = y - (itens.length * 7) - 5;
+          const cy = Math.max(cyTopo, 30);
+          const rOuter = 13;
+          const rInner = 8.5;
+
+          doc.setFont("helvetica", "bold");
+          doc.setFontSize(7);
+          doc.setTextColor(71, 85, 105);
+          doc.text("EFICIÊNCIA", cx, cy - rOuter - 4, { align: "center" });
+
+          doc.setFillColor(226, 232, 240);
+          doc.circle(cx, cy, rOuter, "F");
+
+          const pctClamp = Math.max(0, Math.min(100, eficiencia.pct));
+          const passos = Math.max(1, Math.round(360 * (pctClamp / 100)));
+          doc.setFillColor(37, 99, 235);
+          for (let i = 0; i < passos; i++) {
+            const a0 = (-90 + i) * (Math.PI / 180);
+            const a1 = (-90 + i + 1) * (Math.PI / 180);
+            const x1 = cx + rOuter * Math.cos(a0), y1 = cy + rOuter * Math.sin(a0);
+            const x2 = cx + rOuter * Math.cos(a1), y2 = cy + rOuter * Math.sin(a1);
+            doc.triangle(cx, cy, x1, y1, x2, y2, "F");
+          }
+          doc.setFillColor(255, 255, 255);
+          doc.circle(cx, cy, rInner, "F");
+
+          doc.setFont("helvetica", "bold");
+          doc.setFontSize(9);
+          doc.setTextColor(30, 41, 59);
+          doc.text(`${pctClamp.toFixed(0)}%`, cx, cy + 1.2, { align: "center" });
+
+          doc.setFont("helvetica", "normal");
+          doc.setFontSize(6.5);
+          doc.setTextColor(100, 116, 139);
+          const descLinhas = doc.splitTextToSize(eficiencia.descricao, 48);
+          doc.text(descLinhas, cx, cy + rOuter + 5, { align: "center" });
+        }
+
+        y += 6;
+        continue;
       }
 
       if (sec.table) {

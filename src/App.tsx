@@ -2949,6 +2949,10 @@ export default function App() {
                 activeSection === "financeiro_extratos" ? "extrato_saldos" :
                 activeSection === "financeiro_mapa_pagamentos" ? "mapa_pagamentos" : "recibos_manuais"
               }
+              onVoltarRelatorios={() => {
+                setActiveSection("central_relatorios");
+                setViewMode("BROWSER");
+              }}
             />
           )}
 
@@ -2978,6 +2982,10 @@ export default function App() {
               contas={contas}
               fornecedores={fornecedores}
               onAddDocumento={handleAddDocumento}
+              onVoltarRelatorios={() => {
+                setActiveSection("central_relatorios");
+                setViewMode("BROWSER");
+              }}
             />
           )}
 

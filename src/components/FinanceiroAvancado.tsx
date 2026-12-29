@@ -38,6 +38,7 @@ interface FinanceiroAvancadoProps {
   loggedUser: LoggedUser;
   activeSubSection?: string;
   initialTab?: string;
+  onVoltarRelatorios?: () => void;
 }
 
 export function FinanceiroAvancado({
@@ -53,7 +54,8 @@ export function FinanceiroAvancado({
   setContas,
   loggedUser,
   activeSubSection,
-  initialTab
+  initialTab,
+  onVoltarRelatorios
 }: FinanceiroAvancadoProps) {
   // Um condómino (proprietário) só pode ver os dados da SUA própria fração —
   // antes, qualquer condómino conseguia escolher no seletor "Fração" e ver a
@@ -869,6 +871,19 @@ export function FinanceiroAvancado({
 
   return (
     <div className="space-y-6">
+      {/* Só nas 3 abas que são "relatórios" vindos da Central de Relatórios
+          (nunca em Recibos Manuais ou Gestão de Cauções, que têm o seu
+          próprio acesso direto na Área Financeira). */}
+      {onVoltarRelatorios && ["relatorio_dividas", "extrato_saldo", "mapa_pagamentos"].includes(currentTab) && (
+        <button
+          type="button"
+          onClick={onVoltarRelatorios}
+          className="flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:text-emerald-700 transition-colors cursor-pointer"
+        >
+          <i className="fa-solid fa-arrow-left text-[10px]"></i>
+          <span>Voltar aos Relatórios</span>
+        </button>
+      )}
       {/* Toast notification banner */}
       {toastMessage && (
         <div className="fixed bottom-6 right-6 z-50 bg-slate-900 text-white px-5 py-3 rounded-xl shadow-xl border border-slate-700 flex items-center gap-3 animate-fadeIn">

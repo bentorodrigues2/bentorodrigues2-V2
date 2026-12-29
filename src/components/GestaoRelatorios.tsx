@@ -13,6 +13,7 @@ interface GestaoRelatoriosProps {
   contas?: Conta[];
   fornecedores?: Fornecedor[];
   onAddDocumento?: (doc: Documento) => void;
+  onVoltarRelatorios?: () => void;
 }
 
 // Várias categorias de despesa acabam lançadas com grafias diferentes para a
@@ -130,7 +131,7 @@ const classificarTipoDividaPendente = (a: Aviso): "ordinaria" | "extraordinaria"
   return "ordinaria";
 };
 
-export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes = [], avisos = [], contas = [], fornecedores = [], onAddDocumento }: GestaoRelatoriosProps) {
+export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes = [], avisos = [], contas = [], fornecedores = [], onAddDocumento, onVoltarRelatorios }: GestaoRelatoriosProps) {
   const [isPublicando, setIsPublicando] = useState(false);
   const [tipoRelatorio, setTipoRelatorio] = useState<"mensal" | "trimestral" | "anual" | "acumulado">("acumulado");
   const hoje = new Date();
@@ -452,6 +453,16 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
 
   return (
     <div className="space-y-6 animate-fadeIn" id="relatorios-module">
+      {onVoltarRelatorios && (
+        <button
+          type="button"
+          onClick={onVoltarRelatorios}
+          className="flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:text-emerald-700 transition-colors cursor-pointer"
+        >
+          <i className="fa-solid fa-arrow-left text-[10px]"></i>
+          <span>Voltar aos Relatórios</span>
+        </button>
+      )}
       {/* Description header */}
       <div className="bg-gradient-to-r from-blue-500/10 to-emerald-500/10 p-6 rounded-2xl border border-blue-500/15 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div className="flex items-start space-x-3.5">
@@ -703,6 +714,25 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
                         ? "Nenhuma dívida a fornecedores pendente."
                         : compiledReport.dividasFornecedoresPendentesLista.map((d: any) => `${d.fornecedor_nome} — ${d.descricao}${d.estado === "Paga Parcialmente" ? " (paga parcialmente)" : ""}: ${formatCurrency(d.valorPendente)}`).join("\n");
 
+                      // Mesmos dois blocos que já existem no ecrã ("Gráficos
+                      // de Repartição de Despesas" e "Detalhe dos Movimentos
+                      // Consolidados") — pedido explícito do administrador
+                      // para o PDF sair "tal como aparece na plataforma, com
+                      // gráficos movimentos etc".
+                      const itensGrafico = Object.entries(compiledReport.despesasPorCategoria as Record<string, number>).map(([cat, val]) => ({
+                        label: cat,
+                        valorTexto: formatCurrency(val),
+                        pct: compiledReport.totalDespesas > 0 ? (val / compiledReport.totalDespesas) * 100 : 0
+                      }));
+                      const pctEficiencia = compiledReport.totalReceitas > 0 ? (1 - compiledReport.totalDespesas / compiledReport.totalReceitas) * 100 : 100;
+
+                      const linhasMovimentos: string[][] = compiledReport.movimentos.map((m: Movimento) => [
+                        m.data,
+                        m.descricao,
+                        m.categoria,
+                        `${m.tipo === "Receita" ? "+" : "-"}${formatCurrency(m.valor)}`
+                      ]);
+
                       generateAndDownloadPdf(
                         compiledReport.titulo,
                         [
@@ -730,7 +760,30 @@ export function GestaoRelatorios({ predio, loggedUser, movimentos = [], fracoes 
                               },
                           { heading: "Dívidas a Fornecedores Pendentes", content: linhasDividasFornecedores },
                           ...seccoesPorConta,
-                          { heading: "Recomendações", content: gerarRecomendacoes(compiledReport).map(r => `• ${r.texto}`).join("\n\n") }
+                          itensGrafico.length === 0
+                            ? { heading: "Gráficos de Repartição de Despesas", content: "Nenhuma despesa registada neste período para segmentar." }
+                            : {
+                                heading: "Gráficos de Repartição de Despesas",
+                                barras: {
+                                  itens: itensGrafico,
+                                  eficiencia: { pct: pctEficiencia, descricao: "Taxa de retenção de capital das receitas de quotas arrecadadas no período de referência." }
+                                }
+                              },
+                          { heading: "Recomendações", content: gerarRecomendacoes(compiledReport).map(r => `• ${r.texto}`).join("\n\n") },
+                          linhasMovimentos.length === 0
+                            ? { heading: "Detalhe dos Movimentos Consolidados", content: "Nenhum movimento registado neste período." }
+                            : {
+                                heading: "Detalhe dos Movimentos Consolidados",
+                                table: {
+                                  colunas: [
+                                    { label: "DATA", largura: 20, alinhamento: "left" as const },
+                                    { label: "DESCRIÇÃO", largura: 92, alinhamento: "left" as const },
+                                    { label: "CATEGORIA", largura: 35, alinhamento: "left" as const },
+                                    { label: "VALOR", largura: 35, alinhamento: "right" as const }
+                                  ],
+                                  linhas: linhasMovimentos
+                                }
+                              }
                         ],
                         `Relatorio_Financeiro_${predio.nome.replace(/\s+/g, '_')}.pdf`,
                         [{ label: "Edifício", value: predio.nome }, { label: "Período", value: compiledReport.periodo }],
