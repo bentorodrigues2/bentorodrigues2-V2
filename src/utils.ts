@@ -4181,7 +4181,7 @@ export function gerarConvocatoriaOficialPDF(
     // a Secção 3 ser desenhada por cima de texto da Secção 2 ainda a
     // "transbordar"), calcula-se primeiro quanto espaço sobra na página
     // depois de reservar o que as Secções 3 e 4 vão mesmo ocupar, e reduz-se
-    // o tamanho de letra da Ordem de Trabalhos (nunca abaixo de 5.5pt) até o
+    // o tamanho de letra da Ordem de Trabalhos (nunca abaixo de 6.5pt) até o
     // texto caber nesse espaço.
     const ordensFormatted = reuniao.ordens_trabalho ||
       "1. Apreciação, discussão e votação do Relatório de Gestão e Contas do exercício;\n" +
@@ -4391,7 +4391,7 @@ export function gerarConvocatoriaOficialPDF(
     procY += 9;
 
     doc.setFontSize(9);
-    doc.text("Data: ____ / ____ / 2026", 20, procY);
+    doc.text("Data: ____ / ____ / ______", 20, procY);
     doc.text("Assinatura do(a) Condómino(a) Mandante:", 100, procY);
     doc.line(100, procY + 12, 180, procY + 12);
     doc.setFontSize(7.5);
