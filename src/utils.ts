@@ -4170,6 +4170,29 @@ export function gerarConvocatoriaOficialPDF(
     }
 
     // SECTION 2: ORDEM DE TRABALHOS (ORDENS DO DIA)
+    // A caixa e o avanço de "y" têm de refletir o texto real: uma ordem de
+    // trabalhos longa (vários pontos com sub-alíneas) não cabe sempre nos
+    // ~38mm/8 linhas do valor por omissão, e avançar "y" um valor fixo
+    // nesse caso fazia a Secção 3 ser desenhada por cima do texto da
+    // Secção 2 que ainda estava a "transbordar" da caixa.
+    const ordensFormatted = reuniao.ordens_trabalho ||
+      "1. Apreciação, discussão e votação do Relatório de Gestão e Contas do exercício;\n" +
+      "2. Análise e aprovação do Orçamento Previsional de Despesas e Receitas;\n" +
+      "3. Deliberação sobre obras de conservação, reparação e orçamentos de fornecedores;\n" +
+      "4. Eleição ou renovação de mandato da Administração do Condomínio;\n" +
+      "5. Outros assuntos de interesse geral para a gestão do edifício.";
+
+    doc.setFontSize(8.5);
+    const splitOrdens = doc.splitTextToSize(ordensFormatted, 174);
+    const ordensLineHeight = 4;
+    const ordensBoxHeight = Math.max(38, splitOrdens.length * ordensLineHeight + 10);
+
+    if (y + 9 + ordensBoxHeight > 270) {
+      doc.addPage();
+      addPdfWatermark(doc);
+      y = addPdfHeaderWithLogo(doc, predio.nome);
+    }
+
     doc.setFillColor(15, 23, 42); // Slate 900
     doc.roundedRect(14, y, 182, 6, 1, 1, "F");
     doc.setTextColor(255, 255, 255);
@@ -4180,24 +4203,21 @@ export function gerarConvocatoriaOficialPDF(
 
     doc.setFillColor(255, 255, 255);
     doc.setDrawColor(203, 213, 225);
-    doc.roundedRect(14, y, 182, 38, 2, 2, "S");
+    doc.roundedRect(14, y, 182, ordensBoxHeight, 2, 2, "S");
 
     doc.setTextColor(30, 41, 59);
     doc.setFont("helvetica", "normal");
     doc.setFontSize(8.5);
-    
-    const ordensFormatted = reuniao.ordens_trabalho || 
-      "1. Apreciação, discussão e votação do Relatório de Gestão e Contas do exercício;\n" +
-      "2. Análise e aprovação do Orçamento Previsional de Despesas e Receitas;\n" +
-      "3. Deliberação sobre obras de conservação, reparação e orçamentos de fornecedores;\n" +
-      "4. Eleição ou renovação de mandato da Administração do Condomínio;\n" +
-      "5. Outros assuntos de interesse geral para a gestão do edifício.";
-
-    const splitOrdens = doc.splitTextToSize(ordensFormatted, 174);
     doc.text(splitOrdens, 18, y + 6);
-    y += 42;
+    y += ordensBoxHeight + 4;
 
     // SECTION 3: INFORMAÇÕES LEGAIS, QUÓRUM E DOCUMENTAÇÃO
+    if (y + 50 > 270) {
+      doc.addPage();
+      addPdfWatermark(doc);
+      y = addPdfHeaderWithLogo(doc, predio.nome);
+    }
+
     doc.setFillColor(15, 23, 42); // Slate 900 CondoManager AI
     doc.roundedRect(14, y, 182, 6, 1, 1, "F");
     doc.setTextColor(255, 255, 255);
@@ -4216,11 +4236,22 @@ export function gerarConvocatoriaOficialPDF(
     ];
     notasLegais.forEach(nota => {
       const splitNota = doc.splitTextToSize(nota, 180);
+      if (y + (splitNota.length * 4) + 1.5 > 275) {
+        doc.addPage();
+        addPdfWatermark(doc);
+        y = addPdfHeaderWithLogo(doc, predio.nome);
+      }
       doc.text(splitNota, 15, y);
       y += (splitNota.length * 4) + 1.5;
     });
 
     y += 2;
+
+    if (y + 25 > 275) {
+      doc.addPage();
+      addPdfWatermark(doc);
+      y = addPdfHeaderWithLogo(doc, predio.nome);
+    }
 
     // SECTION 4: DATA DE EXPEDIÇÃO & ASSINATURA DA ADMINISTRAÇÃO
     doc.setTextColor(15, 23, 42);
