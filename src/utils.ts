@@ -4206,16 +4206,22 @@ export function gerarConvocatoriaOficialPDF(
       3 /* espaço entre a caixa da Ordem de Trabalhos e a Secção 3 */;
     const alturaDisponivelOrdens = MAX_Y_PAGINA - y - alturaReservadaFixa;
 
+    // A altura real de um bloco de texto no jsPDF depende da métrica da
+    // fonte, não é um múltiplo redondo do tamanho de letra — por isso usa-se
+    // getTextDimensions (medição real) em vez de uma fórmula aproximada, que
+    // deixava uma caixa maior do que o texto realmente precisa e um espaço
+    // em branco visível antes da Secção 3.
     let ordensFontSize = 8.5;
     doc.setFontSize(ordensFontSize);
     let splitOrdens = doc.splitTextToSize(ordensFormatted, 174);
-    while (splitOrdens.length * ordensFontSize * 0.5 > alturaDisponivelOrdens && ordensFontSize > 5.5) {
+    let alturaTextoOrdens = doc.getTextDimensions(splitOrdens).h;
+    while (alturaTextoOrdens > alturaDisponivelOrdens && ordensFontSize > 5.5) {
       ordensFontSize -= 0.5;
       doc.setFontSize(ordensFontSize);
       splitOrdens = doc.splitTextToSize(ordensFormatted, 174);
+      alturaTextoOrdens = doc.getTextDimensions(splitOrdens).h;
     }
-    const ordensLineHeight = ordensFontSize * 0.5;
-    const ordensBoxHeight = Math.max(38, splitOrdens.length * ordensLineHeight + 10);
+    const ordensBoxHeight = Math.max(38, alturaTextoOrdens + 10);
 
     // Salvaguarda: se mesmo assim (ordem do dia excecionalmente extensa) não
     // couber, quebra página em vez de sobrepor texto — mas no uso normal não
