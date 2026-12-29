@@ -1515,27 +1515,16 @@ export default function App() {
                   <i className="fa-solid fa-building-columns text-emerald-400 text-xs"></i>
                   <span>Contas Bancárias</span>
                 </button>
-
-                <button
-                  onClick={() => {
-                    setActiveSection("ia_avancada");
-                    setIaInitialTab("orcamento_anual_ia");
-                    setViewMode("BROWSER");
-                  }}
-                  className={`w-full text-left px-3 py-2 text-[13px] rounded-md transition-all cursor-pointer flex items-center justify-between gap-2 ${
-                    activeSection === "ia_avancada" && iaInitialTab === "orcamento_anual_ia"
-                      ? "bg-emerald-500/20 text-emerald-300 font-bold border-l-2 border-emerald-400 pl-2.5"
-                      : "text-slate-600 hover:text-white hover:bg-slate-800/30"
-                  }`}
-                >
-                  <div className="flex items-center gap-2 truncate">
-                    <i className="fa-solid fa-wand-magic-sparkles text-emerald-400 text-xs shrink-0"></i>
-                    <span className="truncate">Previsão Orçamental (IA)</span>
-                  </div>
-                  <span className="bg-emerald-500/20 text-emerald-300 text-[9px] font-bold rounded px-1.5 py-0.5 border border-emerald-400/30 shrink-0">
-                    IA
-                  </span>
-                </button>
+                {/* "Previsão Orçamental (IA)" removida daqui (2026-12-29,
+                    pedido explícito: "se temos a previsão de orçamentos nos
+                    relatórios financeiros não precisamos de ter aqui em
+                    duplicado") — a previsão real e persistida já está
+                    acessível pelo cartão "Previsão de Orçamento" em
+                    Relatórios Financeiros → Quotas & Orçamento Anual. O
+                    separador "Previsão Orçamental (IA)" dentro de IA
+                    Avançada continua a existir no código (estimativa de IA,
+                    não gravada — ver orcamento_anual_ia em IAAvancada.tsx),
+                    só deixou de ter um atalho direto aqui. */}
                 <button
                   onClick={() => {
                     setActiveSection("financeiro_recibos");
