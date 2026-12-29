@@ -4170,11 +4170,15 @@ export function gerarConvocatoriaOficialPDF(
     }
 
     // SECTION 2: ORDEM DE TRABALHOS (ORDENS DO DIA)
-    // A caixa e o avanço de "y" têm de refletir o texto real: uma ordem de
-    // trabalhos longa (vários pontos com sub-alíneas) não cabe sempre nos
-    // ~38mm/8 linhas do valor por omissão, e avançar "y" um valor fixo
-    // nesse caso fazia a Secção 3 ser desenhada por cima do texto da
-    // Secção 2 que ainda estava a "transbordar" da caixa.
+    // A convocatória tem de caber sempre numa única página (só o Anexo de
+    // Procuração fica à parte) — e a Ordem de Trabalhos é o único bloco de
+    // comprimento imprevisível (pode ter só 3 pontos ou, como aqui, vários
+    // pontos com sub-alíneas). Em vez de uma caixa/avanço fixos (que faziam
+    // a Secção 3 ser desenhada por cima de texto da Secção 2 ainda a
+    // "transbordar"), calcula-se primeiro quanto espaço sobra na página
+    // depois de reservar o que as Secções 3 e 4 vão mesmo ocupar, e reduz-se
+    // o tamanho de letra da Ordem de Trabalhos (nunca abaixo de 5.5pt) até o
+    // texto caber nesse espaço.
     const ordensFormatted = reuniao.ordens_trabalho ||
       "1. Apreciação, discussão e votação do Relatório de Gestão e Contas do exercício;\n" +
       "2. Análise e aprovação do Orçamento Previsional de Despesas e Receitas;\n" +
@@ -4182,12 +4186,41 @@ export function gerarConvocatoriaOficialPDF(
       "4. Eleição ou renovação de mandato da Administração do Condomínio;\n" +
       "5. Outros assuntos de interesse geral para a gestão do edifício.";
 
-    doc.setFontSize(8.5);
-    const splitOrdens = doc.splitTextToSize(ordensFormatted, 174);
-    const ordensLineHeight = 4;
+    const notasLegais = [
+      "a) Documentação de Suporte & Votação: O Relatório e Contas, Orçamento 2026/2027, Balancete e Sondagem de Presenças encontram-se na plataforma oficial https://bentorodrigues2.condomanagerai.com.",
+      "b) Representação por Mandato (Procuração): O condómino impossibilitado de comparecer pode fazer-se representar por procurador (outro condómino ou terceiro idóneo), bastando preencher e assinar a minuta de procuração anexa.",
+      "c) Força Executiva da Ata: Nos termos do Artigo 6.º do Decreto-Lei n.º 268/94, as atas das deliberações da assembleia constituem título executivo contra os proprietários relativamente às contribuições e despesas aprovadas."
+    ];
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7.8);
+    const alturaNotasLegais = notasLegais.reduce((soma, nota) => soma + doc.splitTextToSize(nota, 180).length * 4 + 1.5, 0);
+
+    const MAX_Y_PAGINA = 282;
+    const alturaReservadaFixa =
+      9 /* cabeçalho "2. ORDEM DE TRABALHOS" */ +
+      9 /* cabeçalho "3. INFORMAÇÕES COMPLEMENTARES" */ +
+      alturaNotasLegais +
+      2 /* espaço após as notas legais */ +
+      20 /* bloco de expedição + assinatura */ +
+      10 /* padding interno da caixa da Ordem de Trabalhos */ +
+      3 /* espaço entre a caixa da Ordem de Trabalhos e a Secção 3 */;
+    const alturaDisponivelOrdens = MAX_Y_PAGINA - y - alturaReservadaFixa;
+
+    let ordensFontSize = 8.5;
+    doc.setFontSize(ordensFontSize);
+    let splitOrdens = doc.splitTextToSize(ordensFormatted, 174);
+    while (splitOrdens.length * ordensFontSize * 0.5 > alturaDisponivelOrdens && ordensFontSize > 5.5) {
+      ordensFontSize -= 0.5;
+      doc.setFontSize(ordensFontSize);
+      splitOrdens = doc.splitTextToSize(ordensFormatted, 174);
+    }
+    const ordensLineHeight = ordensFontSize * 0.5;
     const ordensBoxHeight = Math.max(38, splitOrdens.length * ordensLineHeight + 10);
 
-    if (y + 9 + ordensBoxHeight > 270) {
+    // Salvaguarda: se mesmo assim (ordem do dia excecionalmente extensa) não
+    // couber, quebra página em vez de sobrepor texto — mas no uso normal não
+    // chega a acontecer, porque o tamanho de letra já foi ajustado acima.
+    if (y + 9 + ordensBoxHeight > 290) {
       doc.addPage();
       addPdfWatermark(doc);
       y = addPdfHeaderWithLogo(doc, predio.nome);
@@ -4207,17 +4240,11 @@ export function gerarConvocatoriaOficialPDF(
 
     doc.setTextColor(30, 41, 59);
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(8.5);
+    doc.setFontSize(ordensFontSize);
     doc.text(splitOrdens, 18, y + 6);
-    y += ordensBoxHeight + 4;
+    y += ordensBoxHeight + 3;
 
     // SECTION 3: INFORMAÇÕES LEGAIS, QUÓRUM E DOCUMENTAÇÃO
-    if (y + 50 > 270) {
-      doc.addPage();
-      addPdfWatermark(doc);
-      y = addPdfHeaderWithLogo(doc, predio.nome);
-    }
-
     doc.setFillColor(15, 23, 42); // Slate 900 CondoManager AI
     doc.roundedRect(14, y, 182, 6, 1, 1, "F");
     doc.setTextColor(255, 255, 255);
@@ -4229,29 +4256,13 @@ export function gerarConvocatoriaOficialPDF(
     doc.setTextColor(51, 65, 85);
     doc.setFont("helvetica", "normal");
     doc.setFontSize(7.8);
-    const notasLegais = [
-      "a) Documentação de Suporte & Votação: O Relatório e Contas, Orçamento 2026/2027, Balancete e Sondagem de Presenças encontram-se na plataforma oficial https://bentorodrigues2.condomanagerai.com.",
-      "b) Representação por Mandato (Procuração): O condómino impossibilitado de comparecer pode fazer-se representar por procurador (outro condómino ou terceiro idóneo), bastando preencher e assinar a minuta de procuração anexa.",
-      "c) Força Executiva da Ata: Nos termos do Artigo 6.º do Decreto-Lei n.º 268/94, as atas das deliberações da assembleia constituem título executivo contra os proprietários relativamente às contribuições e despesas aprovadas."
-    ];
     notasLegais.forEach(nota => {
       const splitNota = doc.splitTextToSize(nota, 180);
-      if (y + (splitNota.length * 4) + 1.5 > 275) {
-        doc.addPage();
-        addPdfWatermark(doc);
-        y = addPdfHeaderWithLogo(doc, predio.nome);
-      }
       doc.text(splitNota, 15, y);
       y += (splitNota.length * 4) + 1.5;
     });
 
     y += 2;
-
-    if (y + 25 > 275) {
-      doc.addPage();
-      addPdfWatermark(doc);
-      y = addPdfHeaderWithLogo(doc, predio.nome);
-    }
 
     // SECTION 4: DATA DE EXPEDIÇÃO & ASSINATURA DA ADMINISTRAÇÃO
     doc.setTextColor(15, 23, 42);
