@@ -4201,8 +4201,8 @@ export function gerarConvocatoriaOficialPDF(
       9 /* cabeçalho "3. INFORMAÇÕES COMPLEMENTARES" */ +
       alturaNotasLegais +
       2 /* espaço após as notas legais */ +
-      20 /* bloco de expedição + assinatura */ +
-      10 /* padding interno da caixa da Ordem de Trabalhos */ +
+      18 /* bloco de expedição + assinatura */ +
+      8 /* padding interno da caixa da Ordem de Trabalhos */ +
       3 /* espaço entre a caixa da Ordem de Trabalhos e a Secção 3 */;
     const alturaDisponivelOrdens = MAX_Y_PAGINA - y - alturaReservadaFixa;
 
@@ -4210,23 +4210,31 @@ export function gerarConvocatoriaOficialPDF(
     // fonte, não é um múltiplo redondo do tamanho de letra — por isso usa-se
     // getTextDimensions (medição real) em vez de uma fórmula aproximada, que
     // deixava uma caixa maior do que o texto realmente precisa e um espaço
-    // em branco visível antes da Secção 3.
+    // em branco visível antes da Secção 3. O tamanho de letra nunca desce
+    // abaixo de 7.5pt (o mesmo já usado nas notas legais desta convocatória)
+    // para continuar legível — se a Ordem do Dia for tão extensa que nem
+    // assim caiba, a Secção 2 e tudo o que se segue passam para uma 2.ª
+    // página (ver salvaguarda abaixo), em vez de forçar letra ilegível.
     let ordensFontSize = 8.5;
     doc.setFontSize(ordensFontSize);
     let splitOrdens = doc.splitTextToSize(ordensFormatted, 174);
     let alturaTextoOrdens = doc.getTextDimensions(splitOrdens).h;
-    while (alturaTextoOrdens > alturaDisponivelOrdens && ordensFontSize > 5.5) {
+    while (alturaTextoOrdens > alturaDisponivelOrdens && ordensFontSize > 7.5) {
       ordensFontSize -= 0.5;
       doc.setFontSize(ordensFontSize);
       splitOrdens = doc.splitTextToSize(ordensFormatted, 174);
       alturaTextoOrdens = doc.getTextDimensions(splitOrdens).h;
     }
-    const ordensBoxHeight = Math.max(38, alturaTextoOrdens + 10);
+    const ordensBoxHeight = Math.max(38, alturaTextoOrdens + 8);
 
-    // Salvaguarda: se mesmo assim (ordem do dia excecionalmente extensa) não
-    // couber, quebra página em vez de sobrepor texto — mas no uso normal não
-    // chega a acontecer, porque o tamanho de letra já foi ajustado acima.
-    if (y + 9 + ordensBoxHeight > 290) {
+    // Salvaguarda: tem de caber a Ordem de Trabalhos E tudo o que vem a
+    // seguir (Secção 3 + assinatura) — não chega verificar só a caixa da
+    // Ordem de Trabalhos, senão a Secção 3/assinatura podiam acabar por
+    // ultrapassar o fundo da folha. Se mesmo com a letra no mínimo legível
+    // (7.5pt) não couber tudo, a Secção 2 em diante passa inteira para uma
+    // 2.ª página, em vez de espremer letra ilegível ou cortar conteúdo.
+    const alturaRestoAposOrdens = 9 /* cabeçalho Secção 3 */ + alturaNotasLegais + 2 + 19.5 /* assinatura */;
+    if (y + 9 + ordensBoxHeight + 3 + alturaRestoAposOrdens > 290) {
       doc.addPage();
       addPdfWatermark(doc);
       y = addPdfHeaderWithLogo(doc, predio.nome);
