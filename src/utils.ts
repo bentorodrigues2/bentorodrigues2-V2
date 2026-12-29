@@ -4069,23 +4069,27 @@ export function gerarConvocatoriaOficialPDF(
     );
     y += 6;
 
-    // Formal Introduction Box
-    doc.setFillColor(248, 250, 252);
-    doc.roundedRect(14, y, 182, 22, 2, 2, "F");
-    doc.setDrawColor(226, 232, 240);
-    doc.roundedRect(14, y, 182, 22, 2, 2, "S");
-
+    // Formal Introduction Box — altura calculada a partir do texto real (em
+    // vez de um valor fixo) para não reservar mais espaço do que o
+    // necessário, já que isso é o que sobra para a Ordem de Trabalhos caber
+    // numa só página.
     doc.setTextColor(30, 41, 59);
     doc.setFont("helvetica", "normal");
     doc.setFontSize(8.5);
-    const introText = 
+    const introText =
       `Exmos.(as) Senhores(as) Condóminos(as) e Proprietários(as) do Condomínio do Edifício ${predio.nome || "identificado em epígrafe"}, ` +
       `sito em ${predio.morada_linha1 || "na morada do edifício"}, ${predio.num_porta ? `Nº ${predio.num_porta}, ` : ""}${predio.localidade || ""}. ` +
       `Vimos por este meio convocar V. Exas. para a reunião da Assembleia Geral de Condóminos, que se realizará nos seguintes termos:`;
-    
+
     const splitIntro = doc.splitTextToSize(introText, 174);
+    const introBoxHeight = Math.max(16, doc.getTextDimensions(splitIntro).h + 8);
+
+    doc.setFillColor(248, 250, 252);
+    doc.roundedRect(14, y, 182, introBoxHeight, 2, 2, "F");
+    doc.setDrawColor(226, 232, 240);
+    doc.roundedRect(14, y, 182, introBoxHeight, 2, 2, "S");
     doc.text(splitIntro, 18, y + 5);
-    y += 26;
+    y += introBoxHeight + 4;
 
     // SECTION 1: DATA, HORA E LOCAL (1ª E 2ª CONVOCATÓRIA)
     doc.setFillColor(15, 23, 42); // Slate 900 CondoManager AI
@@ -4112,7 +4116,7 @@ export function gerarConvocatoriaOficialPDF(
     const horaSegunda = somarMinutos(reuniao.hora, 30);
 
     const temPlataforma = true;
-    const boxHeight = temPlataforma ? 35 : 28;
+    const boxHeight = temPlataforma ? 32 : 28;
 
     doc.setFillColor(248, 250, 252);
     doc.roundedRect(14, y, 182, boxHeight, 2, 2, "F");
@@ -4132,7 +4136,7 @@ export function gerarConvocatoriaOficialPDF(
     doc.text(`${reuniao.hora} horas (com quórum superior a 500‰ do capital)`, 65, y + 11.5);
 
     doc.setFont("helvetica", "bold");
-    doc.setTextColor(2, 132, 199); // Sky 600 CondoManager AI
+    doc.setTextColor(4, 120, 87); // Emerald 700 CondoManager AI
     doc.text("• 2.ª CONVOCATÓRIA:", 18, y + 17);
     doc.setFont("helvetica", "normal");
     doc.text(`${horaSegunda} horas (deliberando com qualquer quórum presente)`, 65, y + 17);
@@ -4144,7 +4148,7 @@ export function gerarConvocatoriaOficialPDF(
     doc.text(`${reuniao.local_reuniao || "Sala de Condomínio / Ligação Zoom"}`, 65, y + 22.5);
 
     doc.setFont("helvetica", "bold");
-    doc.setTextColor(2, 132, 199); // Sky 600 CondoManager AI
+    doc.setTextColor(4, 120, 87); // Emerald 700 CondoManager AI
     doc.text("• VOTAÇÃO & SONDAGEM:", 18, y + 28);
     doc.setFont("helvetica", "normal");
     doc.setTextColor(15, 23, 42);
@@ -4154,11 +4158,11 @@ export function gerarConvocatoriaOficialPDF(
 
     // Se Videoconferência
     if (reuniao.isVideoconferencia) {
-      doc.setFillColor(240, 249, 255); // Sky 50
-      doc.setDrawColor(186, 230, 253); // Sky 200
+      doc.setFillColor(236, 253, 245); // Emerald 50
+      doc.setDrawColor(167, 243, 208); // Emerald 200
       doc.roundedRect(14, y, 182, 14, 2, 2, "FD");
 
-      doc.setTextColor(2, 132, 199); // Sky 600
+      doc.setTextColor(4, 120, 87); // Emerald 700 CondoManager AI
       doc.setFont("helvetica", "bold");
       doc.setFontSize(8.5);
       doc.text("SESSÃO COM TRANSMISSÃO POR VÍDEO-CONFERÊNCIA (Lei n.º 8/2022):", 18, y + 5);
@@ -4210,16 +4214,16 @@ export function gerarConvocatoriaOficialPDF(
     // fonte, não é um múltiplo redondo do tamanho de letra — por isso usa-se
     // getTextDimensions (medição real) em vez de uma fórmula aproximada, que
     // deixava uma caixa maior do que o texto realmente precisa e um espaço
-    // em branco visível antes da Secção 3. O tamanho de letra nunca desce
-    // abaixo de 7.5pt (o mesmo já usado nas notas legais desta convocatória)
-    // para continuar legível — se a Ordem do Dia for tão extensa que nem
-    // assim caiba, a Secção 2 e tudo o que se segue passam para uma 2.ª
-    // página (ver salvaguarda abaixo), em vez de forçar letra ilegível.
+    // em branco visível antes da Secção 3. Prioridade é a convocatória
+    // caber sempre numa única folha (só o Anexo fica à parte) — por isso o
+    // tamanho de letra da Ordem de Trabalhos reduz-se até caber, com um
+    // mínimo de 6.5pt para continuar legível mesmo numa Ordem do Dia muito
+    // extensa (com vários pontos e sub-alíneas).
     let ordensFontSize = 8.5;
     doc.setFontSize(ordensFontSize);
     let splitOrdens = doc.splitTextToSize(ordensFormatted, 174);
     let alturaTextoOrdens = doc.getTextDimensions(splitOrdens).h;
-    while (alturaTextoOrdens > alturaDisponivelOrdens && ordensFontSize > 7.5) {
+    while (alturaTextoOrdens > alturaDisponivelOrdens && ordensFontSize > 6.5) {
       ordensFontSize -= 0.5;
       doc.setFontSize(ordensFontSize);
       splitOrdens = doc.splitTextToSize(ordensFormatted, 174);
@@ -4230,9 +4234,9 @@ export function gerarConvocatoriaOficialPDF(
     // Salvaguarda: tem de caber a Ordem de Trabalhos E tudo o que vem a
     // seguir (Secção 3 + assinatura) — não chega verificar só a caixa da
     // Ordem de Trabalhos, senão a Secção 3/assinatura podiam acabar por
-    // ultrapassar o fundo da folha. Se mesmo com a letra no mínimo legível
-    // (7.5pt) não couber tudo, a Secção 2 em diante passa inteira para uma
-    // 2.ª página, em vez de espremer letra ilegível ou cortar conteúdo.
+    // ultrapassar o fundo da folha. Só dispara em casos extremos, já que a
+    // letra já foi reduzida acima até ao mínimo (6.5pt) para caber tudo
+    // numa única página.
     const alturaRestoAposOrdens = 9 /* cabeçalho Secção 3 */ + alturaNotasLegais + 2 + 19.5 /* assinatura */;
     if (y + 9 + ordensBoxHeight + 3 + alturaRestoAposOrdens > 290) {
       doc.addPage();
