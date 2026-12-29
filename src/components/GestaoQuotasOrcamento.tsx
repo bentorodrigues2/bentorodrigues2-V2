@@ -55,6 +55,7 @@ interface GestaoQuotasOrcamentoProps {
   setDocumentos?: React.Dispatch<React.SetStateAction<Documento[]>>;
   loggedUser: LoggedUser;
   reunioes?: Reuniao[];
+  onVoltarRelatorios?: () => void;
 }
 
 // Fusão de "Cálculo e Emissão de Quotas" (CalculoQuotas.tsx) + "Emissão de
@@ -73,7 +74,8 @@ export function GestaoQuotasOrcamento({
   documentos,
   setDocumentos,
   loggedUser,
-  reunioes = []
+  reunioes = [],
+  onVoltarRelatorios
 }: GestaoQuotasOrcamentoProps) {
   const predioFracoes = useMemo(() => fracoes.filter((f) => f.id_predio === predio.id_predio), [fracoes, predio.id_predio]);
   const predioContas = useMemo(() => contas.filter((c) => c.id_predio === predio.id_predio), [contas, predio.id_predio]);
@@ -1658,6 +1660,16 @@ export function GestaoQuotasOrcamento({
 
   return (
     <div className="space-y-4 animate-fadeIn">
+      {onVoltarRelatorios && (
+        <button
+          type="button"
+          onClick={onVoltarRelatorios}
+          className="flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:text-emerald-700 transition-colors cursor-pointer"
+        >
+          <i className="fa-solid fa-arrow-left text-[10px]"></i>
+          <span>Voltar aos Relatórios</span>
+        </button>
+      )}
       {/* Header Principal do Módulo */}
       <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div>

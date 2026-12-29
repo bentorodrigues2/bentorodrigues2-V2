@@ -2901,6 +2901,7 @@ export default function App() {
               setDocumentos={setDocumentos}
               loggedUser={loggedUser}
               reunioes={reunioes}
+              onVoltarRelatorios={() => { setActiveSection("central_relatorios"); setViewMode("BROWSER"); }}
             />
           )}
 
