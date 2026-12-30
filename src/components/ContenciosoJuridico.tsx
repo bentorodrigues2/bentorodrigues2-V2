@@ -483,6 +483,9 @@ export function ContenciosoJuridico({
 
     const introComum = `Nos termos do artigo 1424.º-A do Código Civil e do artigo 54.º do Código do Notariado, e para efeitos de escritura, eu, ${administradorNomeEfetivo} portador do contribuinte ${administradorNifEfetivo || "____________"} e residente em ${administradorMoradaEfetiva || "____________"}, na qualidade de administrador do condomínio do Prédio sito na ${moradaPredio}, com o contribuinte ${predio.nif}, declaro por este meio que o proprietário ${selectedFracao.proprietario.nome} com contribuinte ${selectedFracao.proprietario.nif} com a morada fiscal em ${moradaFiscalProprietario}, PROPRIETÁRIO da fração "${selectedFracao.fracao_nome}", correspondente ao ${selectedFracao.piso || "R/C"}, do prédio sito ${moradaPredio},`;
 
+    const bancoPredio = predioContasBanco(predio.id_predio);
+    const ibanPredio = predioContasIBAN(predio.id_predio);
+
     if (d.temDivida) {
       paragrafos.push(`${introComum} é devedor(a) para com o condomínio, até à presente data, da quantia total de ${d.total.toFixed(2)}€, discriminada do seguinte modo:`);
       d.dividaAdministracaoAnterior.forEach(bloco => {
@@ -492,7 +495,7 @@ export function ContenciosoJuridico({
         if (bloco.ordinaria > 0.01) paragrafos.push(`- Quotas Ordinárias + FCR referentes ao ano de ${bloco.ano}: ${bloco.ordinaria.toFixed(2)}€`);
         if (bloco.extraordinaria > 0.01) paragrafos.push(`- Quotas Extraordinárias referentes ao ano de ${bloco.ano}: ${bloco.extraordinaria.toFixed(2)}€ (para ${bloco.extraDescricao || "obra aprovada em assembleia"})`);
       });
-      paragrafos.push(`Solicita-se que, no ato da escritura ou documento particular autenticado, seja acautelada a liquidação da quantia acima indicada, designadamente através da retenção do respetivo valor do preço de venda e sua entrega direta ao condomínio.`);
+      paragrafos.push(`Solicita-se que, no ato da escritura ou documento particular autenticado, seja acautelada a liquidação da quantia acima indicada, designadamente através da retenção do respetivo valor do preço de venda e sua entrega direta ao condomínio${bancoPredio ? ` por transferência bancária para o banco ${bancoPredio}` : ""}${ibanPredio ? `, com o IBAN ${ibanPredio}` : ""}.`);
     } else {
       paragrafos.push(`${introComum} tem até ao mês de ${d.ultimoMesLiquidado}, inclusive, para com o condomínio, as quotizações todas liquidadas não sendo devedor(a) de qualquer quantia até à data (mês) mencionada.`);
     }
@@ -507,8 +510,6 @@ export function ContenciosoJuridico({
     }
     paragrafos.push(...encargos);
 
-    const bancoPredio = predioContasBanco(predio.id_predio);
-    const ibanPredio = predioContasIBAN(predio.id_predio);
     paragrafos.push(`A quotização mensal é paga até ao dia 8 de cada mês por transferência bancária${bancoPredio ? ` do banco ${bancoPredio}` : ""}${ibanPredio ? ` com o IBAN ${ibanPredio}` : ""}.`);
 
     return paragrafos;
