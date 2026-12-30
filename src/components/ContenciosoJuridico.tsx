@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
-import { Predio, Fracao, Aviso, LoggedUser, ProcessoJuridico } from "../types";
+import { Predio, Fracao, Aviso, LoggedUser, ProcessoJuridico, Conta } from "../types";
 import { formatDatePT, generateAndDownloadPdf, getPendentesReaisDaFracao, getFracaoDividaPorTipo, ehDividaAvulsaAnterior } from "../utils";
 import { LOGO_HORIZONTAL_BASE64 } from "../assets/logoBase64";
 import { processosJudiciaisIniciais } from "../data";
@@ -18,6 +18,7 @@ interface ContenciosoJuridicoProps {
   predio: Predio;
   fracoes: Fracao[];
   avisos: Aviso[];
+  contas?: Conta[];
   loggedUser: LoggedUser;
   initialTab?: "geral" | "constituicao_processos" | "carta_nao_divida" | "cartasar" | "injuncões" | "regulamento" | "estatutos" | "documentos_obrigatorios" | "assistente_ia";
   onAddDocumento?: (novoDoc: any) => void;
@@ -27,6 +28,7 @@ export function ContenciosoJuridico({
   predio,
   fracoes,
   avisos,
+  contas,
   loggedUser,
   initialTab,
   onAddDocumento
@@ -464,8 +466,8 @@ export function ContenciosoJuridico({
   // explícito do administrador), só diferindo no título consoante haja ou
   // não dívida real.
   const tituloDeclaracao = dadosFinanceirosNaoDivida?.temDivida
-    ? "DECLARAÇÃO DE DÍVIDA DE CONDOMÍNIO"
-    : "DECLARAÇÃO DE INEXISTÊNCIA DE DÍVIDA DE CONDOMÍNIO";
+    ? "DECLARAÇÃO DE EXISTÊNCIA DE DÍVIDAS AO CONDOMÍNIO"
+    : "DECLARAÇÃO DE INEXISTÊNCIA DE DÍVIDAS AO CONDOMÍNIO";
 
   // Texto corrido único da declaração ("Eu, [administrador]... declaro que
   // o proprietário..."), pedido explícito do administrador para substituir
@@ -490,6 +492,7 @@ export function ContenciosoJuridico({
         if (bloco.ordinaria > 0.01) paragrafos.push(`- Quotas Ordinárias + FCR referentes ao ano de ${bloco.ano}: ${bloco.ordinaria.toFixed(2)}€`);
         if (bloco.extraordinaria > 0.01) paragrafos.push(`- Quotas Extraordinárias referentes ao ano de ${bloco.ano}: ${bloco.extraordinaria.toFixed(2)}€ (para ${bloco.extraDescricao || "obra aprovada em assembleia"})`);
       });
+      paragrafos.push(`Solicita-se que, no ato da escritura ou documento particular autenticado, seja acautelada a liquidação da quantia acima indicada, designadamente através da retenção do respetivo valor do preço de venda e sua entrega direta ao condomínio.`);
     } else {
       paragrafos.push(`${introComum} tem até ao mês de ${d.ultimoMesLiquidado}, inclusive, para com o condomínio, as quotizações todas liquidadas não sendo devedor(a) de qualquer quantia até à data (mês) mencionada.`);
     }
@@ -504,10 +507,12 @@ export function ContenciosoJuridico({
     }
     paragrafos.push(...encargos);
 
-    paragrafos.push("A quotização mensal é paga até ao dia 8 de cada mês por transferência bancária.");
+    const bancoPredio = predioContasBanco(predio.id_predio);
+    const ibanPredio = predioContasIBAN(predio.id_predio);
+    paragrafos.push(`A quotização mensal é paga até ao dia 8 de cada mês por transferência bancária${bancoPredio ? ` do banco ${bancoPredio}` : ""}${ibanPredio ? ` com o IBAN ${ibanPredio}` : ""}.`);
 
     return paragrafos;
-  }, [selectedFracao, dadosFinanceirosNaoDivida, administradorNomeEfetivo, administradorNifEfetivo, administradorMoradaEfetiva, predio]);
+  }, [selectedFracao, dadosFinanceirosNaoDivida, administradorNomeEfetivo, administradorNifEfetivo, administradorMoradaEfetiva, predio, contas]);
 
   // Bloco de encerramento (localidade/data + assinatura) — à parte do corpo
   // da declaração para poder ser alinhado à direita da folha, conforme a
@@ -2611,9 +2616,20 @@ ${formatDatePT(anchorDate.toISOString().split("T")[0])}`);
     </div>
   );
 
-  // Helper local function to retrieve Bank Accounts IBAN to avoid crash
+  // Devolve o IBAN real da conta de gestão corrente do prédio (onde entram
+  // as quotas ordinárias/FCR), a partir das contas bancárias reais
+  // registadas em Supabase — nunca um IBAN inventado.
   function predioContasIBAN(predioId: string): string {
-    // Return a dummy IBAN or search
-    return "PT50 0018 2222 3333 4444 5555 6";
+    const contasPredio = (contas || []).filter(c => c.id_predio === predioId);
+    const contaCorrente = contasPredio.find(c => /ordem|corrente/i.test(c.tipo)) || contasPredio[0];
+    return contaCorrente?.iban || "";
+  }
+
+  // Nome do banco da conta de gestão corrente do prédio, para a frase de
+  // pagamento da quotização mensal na declaração.
+  function predioContasBanco(predioId: string): string {
+    const contasPredio = (contas || []).filter(c => c.id_predio === predioId);
+    const contaCorrente = contasPredio.find(c => /ordem|corrente/i.test(c.tipo)) || contasPredio[0];
+    return contaCorrente?.banco || "";
   }
 }

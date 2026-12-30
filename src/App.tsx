@@ -3223,10 +3223,11 @@ export default function App() {
           )}
 
           {["contencioso_juridico", "contencioso_juridico_processos", "contencioso_juridico_nd", "contencioso_juridico_doc_obrig", "contencioso_juridico_cartas", "contencioso_juridico_bni", "contencioso_juridico_regulamento", "contencioso_juridico_estatutos", "contencioso_juridico_ia"].includes(activeSection) && (
-            <ContenciosoJuridico 
+            <ContenciosoJuridico
               predio={predioAtivo}
               fracoes={fracoes}
               avisos={avisos}
+              contas={contas}
               loggedUser={loggedUser}
               onAddDocumento={handleAddDocumento}
               initialTab={
