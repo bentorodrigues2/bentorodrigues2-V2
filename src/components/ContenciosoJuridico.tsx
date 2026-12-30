@@ -6,6 +6,14 @@ import { processosJudiciaisIniciais } from "../data";
 import { fetchProcessosJuridicosFromSupabase, registarLogAuditoria } from "../lib/supabaseService";
 import { ConstituicaoProcessosJuridicos } from "./ConstituicaoProcessosJuridicos";
 
+const MESES_PT = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+const mesAnoPT = (dataIso?: string): string => {
+  if (!dataIso) return "";
+  const d = new Date(dataIso);
+  if (isNaN(d.getTime())) return "";
+  return `${MESES_PT[d.getMonth()]} de ${d.getFullYear()}`;
+};
+
 interface ContenciosoJuridicoProps {
   predio: Predio;
   fracoes: Fracao[];
@@ -86,6 +94,12 @@ export function ContenciosoJuridico({
     return d.toLocaleDateString("pt-PT");
   }, []);
   const [ndAssinatura, setNdAssinatura] = useState<string>(`${loggedUser.nome} - Administração do Condomínio`);
+  // NIF e morada pessoal do administrador — não existe em mais nenhum sítio
+  // da app (o login só guarda nome/email/role), por isso têm de ficar
+  // editáveis aqui, para o texto corrido "Eu, [administrador], portador do
+  // contribuinte..." da declaração.
+  const [ndAdminNif, setNdAdminNif] = useState<string>("");
+  const [ndAdminMorada, setNdAdminMorada] = useState<string>("");
 
   // --- ESTATUTOS DO PRÉDIO STATE ---
   const [customStatuteTitle, setCustomStatuteTitle] = useState<string>("");
@@ -337,8 +351,25 @@ export function ContenciosoJuridico({
     const obrasEmCurso = prestacoesExtraPendentes.length > 0 ? {
       valorMensal: Number(prestacoesExtraPendentes[0].valor || 0) - (Number(prestacoesExtraPendentes[0].valor_pago) || 0),
       mensalidadesEmFalta: prestacoesExtraPendentes.length,
-      prazoFinal: prestacoesExtraPendentes[prestacoesExtraPendentes.length - 1].vencimento || prestacoesExtraPendentes[prestacoesExtraPendentes.length - 1].data
+      prazoFinal: prestacoesExtraPendentes[prestacoesExtraPendentes.length - 1].vencimento || prestacoesExtraPendentes[prestacoesExtraPendentes.length - 1].data,
+      mesPrazoFinal: mesAnoPT(prestacoesExtraPendentes[prestacoesExtraPendentes.length - 1].vencimento || prestacoesExtraPendentes[prestacoesExtraPendentes.length - 1].data),
+      descricaoLimpa: String(prestacoesExtraPendentes[0].descricao || "")
+        .replace(/^Quota Extraordin[áa]ria\s*-\s*/i, "")
+        .replace(/\s*-\s*\d+\s*\/\s*\d+\s*$/, "")
+        .trim() || "obra aprovada em assembleia"
     } : null;
+
+    // Último mês com a quota ordinária efetivamente liquidada (estado
+    // "Paga") — usado na frase "tem até ao mês de X, inclusive, as
+    // quotizações todas liquidadas". Sem dívida nenhuma, é sempre o mês
+    // mais recente com uma quota ordinária paga.
+    const avisosOrdinariaPagos = predioAvisos
+      .filter(a => a.id_fracao === selectedFracao.id_fracao && String(a.tipo || "").trim() === "Quota Ordinária" && a.estado === "Paga" && !ehDividaAvulsaAnterior(a))
+      .sort((a, b) => (b.vencimento || b.data || "").localeCompare(a.vencimento || a.data || ""));
+    const hoje = new Date();
+    const ultimoMesLiquidado = avisosOrdinariaPagos.length > 0
+      ? mesAnoPT(avisosOrdinariaPagos[0].vencimento || avisosOrdinariaPagos[0].data)
+      : `${MESES_PT[hoje.getMonth()]} de ${hoje.getFullYear()}`;
 
     // Discriminação da dívida por ano — só o ano em curso vem discriminado
     // mês a mês; os restantes anos (dívida acumulada de anos anteriores)
@@ -376,9 +407,70 @@ export function ContenciosoJuridico({
       temDivida: total > 0.01,
       quotaOrdinariaMensal,
       fcrMensal,
-      obrasEmCurso
+      obrasEmCurso,
+      ultimoMesLiquidado
     };
   }, [selectedFracao, predioAvisos]);
+
+  // Título único da declaração — partilhado entre a aba "Carta de Não
+  // Dívida" e "Documentos Obrigatórios > Declaração de Condomínio para
+  // Escritura", que passam a gerar exatamente o mesmo documento (pedido
+  // explícito do administrador), só diferindo no título consoante haja ou
+  // não dívida real.
+  const tituloDeclaracao = dadosFinanceirosNaoDivida?.temDivida
+    ? "DECLARAÇÃO DE DÍVIDA DE CONDOMÍNIO"
+    : "DECLARAÇÃO DE INEXISTÊNCIA DE DÍVIDA DE CONDOMÍNIO";
+
+  // Texto corrido único da declaração ("Eu, [administrador]... declaro que
+  // o proprietário..."), pedido explícito do administrador para substituir
+  // as caixas coloridas por um documento simples, tipo "Word", igual em
+  // ambas as abas e no PDF exportado.
+  const declaracaoParagrafos = useMemo(() => {
+    if (!selectedFracao || !dadosFinanceirosNaoDivida) return [];
+    const d = dadosFinanceirosNaoDivida;
+    const paragrafos: string[] = [];
+
+    const moradaPredio = `${predio.morada_linha1 || ""} ${predio.num_porta || ""}, ${predio.localidade || ""}`.replace(/\s+/g, " ").trim();
+    const moradaFiscalProprietario = selectedFracao.proprietario.morada_alternativa || moradaPredio;
+
+    const introComum = `Eu, ${loggedUser.nome} portador do contribuinte ${ndAdminNif || "____________"} e residente em ${ndAdminMorada || "____________"}, na qualidade de administrador do condomínio do Prédio sito na ${moradaPredio}, com o contribuinte ${predio.nif}, declaro por este meio que o proprietário ${selectedFracao.proprietario.nome} com contribuinte ${selectedFracao.proprietario.nif} com a morada fiscal em ${moradaFiscalProprietario}, PROPRIETÁRIO da fração "${selectedFracao.fracao_nome}", correspondente ao ${selectedFracao.piso || "R/C"}, do prédio sito ${moradaPredio},`;
+
+    if (d.temDivida) {
+      paragrafos.push(`${introComum} é devedor(a) para com o condomínio, até à presente data, da quantia total de ${d.total.toFixed(2)}€, discriminada do seguinte modo:`);
+      d.discriminacaoPorAno.forEach(bloco => {
+        if (bloco.ehAnoAtual) {
+          bloco.mensal.forEach(a => {
+            paragrafos.push(`- ${formatDatePT(a.vencimento || a.data)} — ${a.tipo}: ${(Number(a.valor) - (Number(a.valor_pago) || 0)).toFixed(2)}€`);
+          });
+        } else {
+          if (bloco.ordinaria > 0.01) paragrafos.push(`- Quotas Ordinárias + FCR de ${bloco.ano}: ${bloco.ordinaria.toFixed(2)}€`);
+          if (bloco.extraordinaria > 0.01) paragrafos.push(`- Quotas Extraordinárias de ${bloco.ano}: ${bloco.extraordinaria.toFixed(2)}€`);
+        }
+      });
+    } else {
+      paragrafos.push(`${introComum} tem até ao mês de ${d.ultimoMesLiquidado}, inclusive, para com o condomínio, as quotizações todas liquidadas não sendo devedor(a) de qualquer quantia até à data (mês) mencionada.`);
+    }
+
+    const encargos = [
+      `Mais se declara que os montantes dos encargos mensais de condomínio, com referência ao ${selectedFracao.piso || "R/C"}, fração "${selectedFracao.fracao_nome}", em vigor à data são:`,
+      `- mensalidade do orçamento no valor de ${d.quotaOrdinariaMensal.toFixed(2)}€`,
+      `- mensalidade fundo de reserva de valor ${d.fcrMensal.toFixed(2)}€`
+    ];
+    if (d.obrasEmCurso) {
+      encargos.push(`- quotização extra a decorrer até ${d.obrasEmCurso.mesPrazoFinal} no valor de ${d.obrasEmCurso.valorMensal.toFixed(2)}€ para ${d.obrasEmCurso.descricaoLimpa}.`);
+    }
+    paragrafos.push(...encargos);
+
+    paragrafos.push("A quotização mensal é paga até ao dia 8 de cada mês por transferência bancária.");
+
+    const hoje = new Date();
+    paragrafos.push(`${predio.localidade}, ${hoje.getDate()} de ${MESES_PT[hoje.getMonth()]} de ${hoje.getFullYear()}`);
+    paragrafos.push("");
+    paragrafos.push(`(${ndAssinatura})`);
+    paragrafos.push("Administrador do Condomínio");
+
+    return paragrafos;
+  }, [selectedFracao, dadosFinanceirosNaoDivida, ndAdminNif, ndAdminMorada, ndAssinatura, loggedUser.nome, predio]);
 
   // Exporta a Carta de Não Dívida como PDF real (jsPDF), em vez de depender
   // do "imprimir do browser -> Guardar como PDF" do handlePrintDocument —
@@ -386,96 +478,21 @@ export function ContenciosoJuridico({
   // descarregável diretamente, sem passar pela caixa de diálogo de impressão.
   const handleExportarNaoDividaPDF = () => {
     if (!selectedFracao || !dadosFinanceirosNaoDivida) return;
-    const d = dadosFinanceirosNaoDivida;
     const nomeFracao = selectedFracao.fracao_nome;
-    const titulo = d.temDivida
-      ? `Declaração de Dívida de Condomínio — Fração "${nomeFracao}"`
-      : `Declaração de Inexistência de Dívida de Condomínio — Fração "${nomeFracao}"`;
+    const titulo = `${tituloDeclaracao} — Fração "${nomeFracao}"`;
 
-    const sections: Parameters<typeof generateAndDownloadPdf>[1] = [];
-
-    sections.push({
-      heading: "Declaração",
-      content: d.temDivida
-        ? [`Para os devidos efeitos legais, designadamente para instrução de escritura pública de alienação ou celebração de negócio jurídico sobre imóvel nos termos e para os efeitos previstos no Artigo 54.º-A do Decreto-Lei n.º 268/94, de 25 de Outubro (aditado pela Lei n.º 8/2022, de 10 de Janeiro), a Administração do Condomínio do Edifício ${predio.nome} declara, pela presente, que a fração autónoma designada pela letra "${nomeFracao}", correspondente ao ${selectedFracao.piso || "R/C"}, de que é proprietário(a) o(a) Exmo(a). Sr(a). ${selectedFracao.proprietario.nome} (NIF: ${selectedFracao.proprietario.nif || "999999990"}), APRESENTA DÍVIDA DE CONDOMÍNIO vencida até à presente data, no valor total de ${d.total.toFixed(2)} €, conforme discriminação abaixo por parcela.`]
-        : [`Para os devidos efeitos legais, designadamente para instrução de escritura pública de alienação ou celebração de negócio jurídico sobre imóvel nos termos e para os efeitos previstos no Artigo 54.º-A do Decreto-Lei n.º 268/94, de 25 de Outubro (aditado pela Lei n.º 8/2022, de 10 de Janeiro), a Administração do Condomínio do Edifício ${predio.nome} declara, pela presente, que a fração autónoma designada pela letra "${nomeFracao}", correspondente ao ${selectedFracao.piso || "R/C"}, de que é proprietário(a) o(a) Exmo(a). Sr(a). ${selectedFracao.proprietario.nome} (NIF: ${selectedFracao.proprietario.nif || "999999990"}), não apresenta qualquer dívida de condomínio vencida até à presente data.`]
-    });
-
-    sections.push({
-      heading: "Encargos Regulamentares em Vigor para a Fração",
-      content: [
-        `Quota Ordinária Mensal: € ${d.quotaOrdinariaMensal.toFixed(2)} / mês`,
-        `Fundo Comum de Reserva (FCR): € ${d.fcrMensal.toFixed(2)} / mês`
-      ]
-    });
-
-    if (d.temDivida) {
-      const anoAtual = new Date().getFullYear();
-      const linhasAnuais = d.discriminacaoPorAno.filter(bloco => !bloco.ehAnoAtual);
-      const blocoAnoAtual = d.discriminacaoPorAno.find(bloco => bloco.ehAnoAtual);
-
-      if (linhasAnuais.length > 0) {
-        const linhas: string[][] = [];
-        linhasAnuais.forEach(bloco => {
-          if (bloco.ordinaria > 0.01) linhas.push([`Quotas Ordinárias + FCR de ${bloco.ano}`, `${bloco.ordinaria.toFixed(2)} €`]);
-          if (bloco.extraordinaria > 0.01) linhas.push([`Quotas Extraordinárias de ${bloco.ano}`, `${bloco.extraordinaria.toFixed(2)} €`]);
-        });
-        sections.push({
-          heading: "Dívida Acumulada de Anos Anteriores (por Ano)",
-          table: {
-            colunas: [
-              { label: "Rubrica", largura: 147 },
-              { label: "Valor", largura: 35, alinhamento: "right" }
-            ],
-            linhas
-          }
-        });
-      }
-
-      if (blocoAnoAtual && blocoAnoAtual.mensal.length > 0) {
-        sections.push({
-          heading: `Dívida do Ano em Curso (${anoAtual}) — Discriminada por Mês`,
-          table: {
-            colunas: [
-              { label: "Vencimento", largura: 32 },
-              { label: "Tipo", largura: 50 },
-              { label: "Descrição", largura: 65 },
-              { label: "Em Dívida", largura: 35, alinhamento: "right" }
-            ],
-            linhas: blocoAnoAtual.mensal.map(a => [
-              formatDatePT(a.vencimento || a.data),
-              String(a.tipo || ""),
-              String(a.descricao || "-"),
-              `${(Number(a.valor) - (Number(a.valor_pago) || 0)).toFixed(2)} €`
-            ])
-          }
-        });
-      }
-
-      sections.push({
-        heading: "Totais",
-        content: [
-          `Dívida de Quotas Ordinárias: € ${d.ordinaria.toFixed(2)}`,
-          `Dívida de Quotas Extraordinárias: € ${d.extraordinaria.toFixed(2)}`,
-          `Total em Dívida: € ${d.total.toFixed(2)}`
-        ]
-      });
-    }
-
-    sections.push({
-      heading: "Validade",
-      content: [`Mais se declara que a presente certidão é válida até ${ndDataValidade}, nos termos do regulamento do condomínio e das deliberações da Assembleia de Condóminos.`]
-    });
-
-    sections.push({
-      heading: "Assinatura",
-      content: [`A Administração do Condomínio — (Assinatura Original) — ${ndAssinatura}`]
-    });
+    // Documento único, em texto corrido (sem caixas nem tabelas), para o PDF
+    // exportado ficar exatamente igual ao texto mostrado na plataforma —
+    // pedido explícito do administrador ("o pdf não está igual").
+    const sections: Parameters<typeof generateAndDownloadPdf>[1] = [
+      { content: declaracaoParagrafos },
+      { content: [`Declaração válida até ${ndDataValidade} (1 mês), nos termos do regulamento do condomínio.`] }
+    ];
 
     generateAndDownloadPdf(
       titulo,
       sections,
-      `Declaracao_Nao_Divida_${nomeFracao}.pdf`,
+      `Declaracao_Condominio_${nomeFracao}.pdf`,
       [
         { label: "Edifício", value: predio.nome },
         { label: "Fração", value: nomeFracao },
@@ -1245,6 +1262,24 @@ ${formatDatePT(anchorDate.toISOString().split("T")[0])}`);
                       className="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 font-medium text-slate-800 dark:text-white text-xs"
                     />
                   </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">NIF do Administrador</label>
+                    <input
+                      type="text"
+                      value={ndAdminNif}
+                      onChange={e => setNdAdminNif(e.target.value)}
+                      className="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 font-medium text-slate-800 dark:text-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">Morada do Administrador</label>
+                    <input
+                      type="text"
+                      value={ndAdminMorada}
+                      onChange={e => setNdAdminMorada(e.target.value)}
+                      className="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 font-medium text-slate-800 dark:text-white text-xs"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -1302,99 +1337,15 @@ ${formatDatePT(anchorDate.toISOString().split("T")[0])}`);
 
                   <div className="text-center py-2 font-sans">
                     <h3 className="text-sm font-black uppercase tracking-wide text-slate-900 underline decoration-2 underline-offset-4">
-                      {dadosFinanceirosNaoDivida?.temDivida ? "DECLARAÇÃO DE DÍVIDA DE CONDOMÍNIO" : "DECLARAÇÃO DE INEXISTÊNCIA DE DÍVIDA DE CONDOMÍNIO"}
+                      {tituloDeclaracao}
                     </h3>
                   </div>
 
-                  <div className="space-y-3 text-justify text-slate-800 text-xs">
-                    <p>
-                      Para os devidos efeitos legais, designadamente para instrução de escritura pública de alienação ou celebração de negócio jurídico sobre imóvel nos termos e para os efeitos previstos no <strong>Artigo 54.º-A do Decreto-Lei n.º 268/94, de 25 de Outubro</strong> (aditado pela Lei n.º 8/2022, de 10 de Janeiro), a Administração do Condomínio do Edifício <strong>{predio.nome}</strong> declara, pela presente, que a fração autónoma designada pela letra <strong>"{selectedFracao?.fracao_nome || "A"}"</strong>, correspondente ao <strong>{selectedFracao?.piso || "R/C"}</strong>, de que é proprietário(a) o(a) Exmo(a). Sr(a). <strong>{selectedFracao?.proprietario.nome || "Condómino"}</strong> (NIF: <strong>{selectedFracao?.proprietario.nif || "999999990"}</strong>),{" "}
-                      {dadosFinanceirosNaoDivida?.temDivida ? (
-                        <strong className="text-red-700">APRESENTA DÍVIDA DE CONDOMÍNIO</strong>
-                      ) : (
-                        <strong>não apresenta qualquer dívida de condomínio</strong>
-                      )}{" "}
-                      vencida até à presente data{dadosFinanceirosNaoDivida?.temDivida ? <>, no valor total de <strong className="text-red-700">€ {dadosFinanceirosNaoDivida.total.toFixed(2)}</strong>, conforme discriminação abaixo por parcela</> : ""}.
-                    </p>
-
-                    <div className="p-4 bg-slate-50 border border-slate-300 rounded-lg font-sans space-y-2">
-                      <span className="text-[10px] font-bold uppercase text-slate-600 block">Encargos Regulamentares em Vigor para a Fração</span>
-                      <div className="grid grid-cols-2 gap-4 text-xs">
-                        <div>
-                          <span className="text-slate-600 block">Quota Ordinária Mensal:</span>
-                          <span className="font-bold text-slate-900">€ {(dadosFinanceirosNaoDivida?.quotaOrdinariaMensal || 0).toFixed(2)} / mês</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-600 block">Fundo Comum de Reserva (FCR):</span>
-                          <span className="font-bold text-slate-900">€ {(dadosFinanceirosNaoDivida?.fcrMensal || 0).toFixed(2)} / mês</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {dadosFinanceirosNaoDivida?.temDivida && (
-                      <div className="p-4 bg-red-50 border border-red-300 rounded-lg font-sans space-y-2">
-                        <span className="text-[10px] font-bold uppercase text-red-700 block">
-                          <i className="fa-solid fa-triangle-exclamation mr-1"></i> Discriminação da Dívida (Total e por Parcela)
-                        </span>
-                        <table className="w-full text-[10.5px]">
-                          <thead>
-                            <tr className="border-b border-red-200">
-                              <th className="text-left py-1 font-bold text-slate-600">Vencimento</th>
-                              <th className="text-left py-1 font-bold text-slate-600">Tipo</th>
-                              <th className="text-right py-1 font-bold text-slate-600">Em Dívida</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {dadosFinanceirosNaoDivida.discriminacaoPorAno.map(bloco => (
-                              bloco.ehAnoAtual ? (
-                                bloco.mensal.map((a, idx) => (
-                                  <tr key={a.id_aviso || idx} className="border-b border-red-100">
-                                    <td className="py-1 text-slate-700">{formatDatePT(a.vencimento || a.data)}</td>
-                                    <td className="py-1 text-slate-700">{a.tipo}</td>
-                                    <td className="py-1 text-right font-bold text-red-700">€ {(Number(a.valor) - (Number(a.valor_pago) || 0)).toFixed(2)}</td>
-                                  </tr>
-                                ))
-                              ) : (
-                                <React.Fragment key={bloco.ano}>
-                                  {bloco.ordinaria > 0.01 && (
-                                    <tr className="border-b border-red-100 bg-red-100/40">
-                                      <td className="py-1 text-slate-700" colSpan={2}>Quotas Ordinárias + FCR de {bloco.ano}</td>
-                                      <td className="py-1 text-right font-bold text-red-700">€ {bloco.ordinaria.toFixed(2)}</td>
-                                    </tr>
-                                  )}
-                                  {bloco.extraordinaria > 0.01 && (
-                                    <tr className="border-b border-red-100 bg-red-100/40">
-                                      <td className="py-1 text-slate-700" colSpan={2}>Quotas Extraordinárias de {bloco.ano}</td>
-                                      <td className="py-1 text-right font-bold text-red-700">€ {bloco.extraordinaria.toFixed(2)}</td>
-                                    </tr>
-                                  )}
-                                </React.Fragment>
-                              )
-                            ))}
-                          </tbody>
-                        </table>
-                        <div className="pt-1 text-right text-xs">
-                          <span className="text-slate-600">Ordinária: € {dadosFinanceirosNaoDivida.ordinaria.toFixed(2)} • Extraordinária: € {dadosFinanceirosNaoDivida.extraordinaria.toFixed(2)} • </span>
-                          <strong className="text-red-700">Total: € {dadosFinanceirosNaoDivida.total.toFixed(2)}</strong>
-                        </div>
-                      </div>
-                    )}
-
-                    <p>
-                      Mais se declara que a presente certidão é válida até <strong>{ndDataValidade}</strong>, nos termos do regulamento do condomínio e das deliberações da Assembleia de Condóminos.
-                    </p>
-                  </div>
-
-                  <div className="pt-8 flex justify-between items-end border-t border-slate-300 font-sans text-xs">
-                    <div>
-                      <p className="text-slate-600 text-[10px]">Emitida em: {new Date().toLocaleDateString("pt-PT")}</p>
-                    </div>
-                    <div className="text-center min-w-[220px]">
-                      <p className="text-[10px] uppercase font-bold text-slate-600 mb-8">A Administração do Condomínio</p>
-                      <div className="border-b border-slate-800 w-full mb-1"></div>
-                      <p className="text-[9px] text-slate-600 italic mb-1">(Assinatura Original)</p>
-                      <p className="font-bold text-slate-900 text-xs">{ndAssinatura}</p>
-                    </div>
+                  <div className="space-y-2 text-justify text-slate-800 text-xs">
+                    {declaracaoParagrafos.map((p, idx) => (
+                      p === "" ? <div key={idx} className="h-2" /> : <p key={idx}>{p}</p>
+                    ))}
+                    <p className="text-[10px] text-slate-500 pt-2">Declaração válida até {ndDataValidade} (1 mês), nos termos do regulamento do condomínio.</p>
                   </div>
                 </div>
               </div>
@@ -2189,6 +2140,10 @@ ${formatDatePT(anchorDate.toISOString().split("T")[0])}`);
                   type="button"
                   disabled={isEmitting}
                   onClick={() => {
+                    if (docObrigatorioType === "Declaração de Condomínio para Escritura") {
+                      handleExportarNaoDividaPDF();
+                      return;
+                    }
                     setIsEmitting(true);
                     setTimeout(() => {
                       setIsEmitting(false);
@@ -2216,15 +2171,15 @@ ${formatDatePT(anchorDate.toISOString().split("T")[0])}`);
                   className={`w-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-2.5 px-4 rounded-lg transition-colors cursor-pointer flex items-center justify-center space-x-2 shadow-sm ${isEmitting ? "opacity-50 cursor-not-allowed" : ""}`}
                 >
                   <i className="fa-solid fa-file-signature text-xs"></i>
-                  <span>{isEmitting ? "A assinar digitalmente..." : "Emitir & Arquivar no Prédio"}</span>
+                  <span>{isEmitting ? "A emitir..." : "Emitir & Arquivar no Prédio"}</span>
                 </button>
 
                 <button
-                  onClick={handlePrint}
+                  onClick={docObrigatorioType === "Declaração de Condomínio para Escritura" ? handleExportarNaoDividaPDF : handlePrint}
                   className="w-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold py-2 px-4 rounded-lg text-xs transition-colors cursor-pointer flex items-center justify-center space-x-2"
                 >
-                  <i className="fa-solid fa-print"></i>
-                  <span>Imprimir / Exportar PDF</span>
+                  <i className="fa-solid fa-file-pdf"></i>
+                  <span>{docObrigatorioType === "Declaração de Condomínio para Escritura" ? "Exportar PDF" : "Imprimir / Exportar PDF"}</span>
                 </button>
               </div>
             </div>
@@ -2258,7 +2213,7 @@ ${formatDatePT(anchorDate.toISOString().split("T")[0])}`);
                   {/* 3. Título do Documento */}
                   <div className="text-center py-1">
                     <h2 className="text-xs font-black uppercase tracking-widest border-b border-dashed border-slate-300 pb-1 inline-block min-w-[280px] text-[#1A1A1A]">
-                      {docObrigatorioType.toUpperCase()} — MODELO OFICIAL
+                      {docObrigatorioType === "Declaração de Condomínio para Escritura" ? tituloDeclaracao : docObrigatorioType.toUpperCase()} — MODELO OFICIAL
                     </h2>
                     <p className="text-[8px] text-slate-600 font-mono mt-1">CÓDIGO OFICIAL: LEG-{selectedFracao.fracao_nome}-{Date.now().toString().slice(-6)}</p>
                   </div>
@@ -2288,51 +2243,47 @@ ${formatDatePT(anchorDate.toISOString().split("T")[0])}`);
                   </div>
 
                   {/* 5. Corpo do Documento / Declaração Legal */}
-                  <div className="space-y-4 text-[10px] text-slate-800 leading-relaxed font-sans">
-                    <p className="indent-8 text-justify">
-                      O signatário, <strong>{loggedUser.nome}</strong>, na qualidade de Administrador Legal do Condomínio do Edifício {predio.nome || "Sem Nome"}, com sede na {predio.morada_linha1}, concelho de {predio.localidade}, titular do NIF de condomínio {predio.nif}, certifica por este meio e com fé pública para todos os devidos efeitos legais que:
-                    </p>
-
-                    {/* Document specific body text */}
-                    {docObrigatorioType === "Declaração de Situação Jurídica" && (
-                      <div className="space-y-3 bg-slate-100/50 p-4 rounded-lg border border-slate-200">
-                        <p className="text-justify text-[#1A1A1A]">
-                          1. Relativamente à fração autónoma designada pela letra <strong>"{selectedFracao.fracao_nome}"</strong>, <strong>{selectedFracaoInfo?.status === "Contencioso" ? "EXISTEM processos judiciais ativos ou reclamações de contencioso" : "NÃO EXISTE qualquer registo de litígio judicial, processo de injunção, ou disputa jurídica pendente"}</strong> entre o condomínio e o proprietário.
+                  <div className="space-y-2 text-[10px] text-slate-800 leading-relaxed font-sans">
+                    {docObrigatorioType === "Declaração de Condomínio para Escritura" ? (
+                      <>
+                        {declaracaoParagrafos.map((p, idx) => (
+                          p === "" ? <div key={idx} className="h-2" /> : <p key={idx} className="text-justify">{p}</p>
+                        ))}
+                        <p className="text-[9px] text-slate-500 pt-2">Declaração válida até {ndDataValidade} (1 mês), nos termos do regulamento do condomínio.</p>
+                      </>
+                    ) : (
+                      <>
+                        <p className="indent-8 text-justify">
+                          O signatário, <strong>{loggedUser.nome}</strong>, na qualidade de Administrador Legal do Condomínio do Edifício {predio.nome || "Sem Nome"}, com sede na {predio.morada_linha1}, concelho de {predio.localidade}, titular do NIF de condomínio {predio.nif}, certifica por este meio e com fé pública para todos os devidos efeitos legais que:
                         </p>
-                        {selectedFracaoInfo?.status === "Contencioso" && (
-                          <p className="text-red-700 font-sans font-bold text-[9px] bg-red-50 p-2.5 border border-red-200 rounded leading-normal">
-                            Aviso: A fração encontra-se sob plano de execução coerciva de cobrança de quotas acumuladas no valor de {(dadosFinanceirosNaoDivida?.total ?? selectedFracaoInfo?.totalDebt ?? 0).toFixed(2)}€ junto do Balcão Nacional de Injunções ou Tribunal de comarca.
+
+                        <div className="space-y-3 bg-slate-100/50 p-4 rounded-lg border border-slate-200">
+                          <p className="text-justify text-[#1A1A1A]">
+                            1. Relativamente à fração autónoma designada pela letra <strong>"{selectedFracao.fracao_nome}"</strong>, <strong>{selectedFracaoInfo?.status === "Contencioso" ? "EXISTEM processos judiciais ativos ou reclamações de contencioso" : "NÃO EXISTE qualquer registo de litígio judicial, processo de injunção, ou disputa jurídica pendente"}</strong> entre o condomínio e o proprietário.
                           </p>
-                        )}
-                      </div>
-                    )}
+                          {selectedFracaoInfo?.status === "Contencioso" && (
+                            <p className="text-red-700 font-sans font-bold text-[9px] bg-red-50 p-2.5 border border-red-200 rounded leading-normal">
+                              Aviso: A fração encontra-se sob plano de execução coerciva de cobrança de quotas acumuladas no valor de {(dadosFinanceirosNaoDivida?.total ?? selectedFracaoInfo?.totalDebt ?? 0).toFixed(2)}€ junto do Balcão Nacional de Injunções ou Tribunal de comarca.
+                            </p>
+                          )}
+                        </div>
 
-                    {docObrigatorioType === "Declaração de Condomínio para Escritura" && (
-                      <div className="space-y-3 bg-amber-50/20 p-4 rounded-lg border border-amber-100">
                         <p className="text-justify text-[#1A1A1A]">
-                          Em conformidade com o artigo 5.º do Decreto-Lei n.º 268/2022, de 10 de janeiro, declara-se para efeitos de transmissão do imóvel por venda e respetiva lavratura de escritura notarial que:
+                          Por ser verdade e me ter sido solicitada para os devidos efeitos, passei a presente certidão que assino e carimbo.
                         </p>
-                        <ul className="list-disc pl-5 font-sans text-[9px] text-slate-700 space-y-1.5 p-1">
-                          <li><strong>Dívida Ativa Acumulada da Fração:</strong> <span className={`font-mono font-bold ${dadosFinanceirosNaoDivida?.temDivida ? "text-red-600" : ""}`}>{dadosFinanceirosNaoDivida?.temDivida ? `${dadosFinanceirosNaoDivida.total.toFixed(2)} €` : "NADA A DECLARAR (0.00 €)"}</span></li>
-                          <li><strong>Encargos de Condomínio Correntes:</strong> <span className="font-mono font-bold">{(dadosFinanceirosNaoDivida?.quotaOrdinariaMensal || 0).toFixed(2)} €</span> por mês, com vencimento no dia 8 de cada mês correspondente.</li>
-                          <li><strong>Obras Aprovadas em Curso:</strong> {dadosFinanceirosNaoDivida?.obrasEmCurso ? (
-                            <>quota extraordinária de <span className="font-mono font-bold">{dadosFinanceirosNaoDivida.obrasEmCurso.valorMensal.toFixed(2)} €</span>/mês, com {dadosFinanceirosNaoDivida.obrasEmCurso.mensalidadesEmFalta} mensalidade(s) em falta até {formatDatePT(dadosFinanceirosNaoDivida.obrasEmCurso.prazoFinal)}.</>
-                          ) : "Não existem obras aprovadas em curso com quotas extraordinárias pendentes."}</li>
-                        </ul>
-                      </div>
+                      </>
                     )}
-
-                    <p className="text-justify text-[#1A1A1A]">
-                      Por ser verdade e me ter sido solicitada para os devidos efeitos, passei a presente certidão que assino e carimbo.
-                    </p>
                   </div>
 
-                  {/* 6. Nota Legal (IVA) */}
-                  <div className="text-left py-1 text-[8px] text-slate-600 border-t border-dashed border-slate-200">
-                    <p className="font-semibold">Nota Legal: Isento de IVA nos termos do art.º 9.º, nº 21 do Código do Imposto sobre o Valor Acrescentado (CIVA).</p>
-                  </div>
+                  {/* 6. Nota Legal (IVA) — só se aplica à Situação Jurídica, que mantém o formato de certidão */}
+                  {docObrigatorioType !== "Declaração de Condomínio para Escritura" && (
+                    <div className="text-left py-1 text-[8px] text-slate-600 border-t border-dashed border-slate-200">
+                      <p className="font-semibold">Nota Legal: Isento de IVA nos termos do art.º 9.º, nº 21 do Código do Imposto sobre o Valor Acrescentado (CIVA).</p>
+                    </div>
+                  )}
 
-                  {/* 7. Assinatura */}
+                  {/* 7. Assinatura — a Declaração de Condomínio para Escritura já termina com data+assinatura no texto corrido acima, não repete aqui */}
+                  {docObrigatorioType !== "Declaração de Condomínio para Escritura" && (
                   <div className="pt-6 border-t border-slate-200 flex flex-col md:flex-row items-end justify-between gap-6 font-sans">
                     <div className="text-left space-y-1">
                       <p className="text-[10px] text-slate-600 font-medium">Emitida em: {new Date().toLocaleDateString("pt-PT")}</p>
@@ -2345,6 +2296,7 @@ ${formatDatePT(anchorDate.toISOString().split("T")[0])}`);
                       <p className="font-bold text-slate-900 text-xs">{loggedUser?.nome || "A Administração"}</p>
                     </div>
                   </div>
+                  )}
                 </div>
 
               </div>
