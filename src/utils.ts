@@ -818,24 +818,6 @@ export async function generateAndDownloadPdf(
       y += 28;
     }
 
-    // Footer
-    if (y > 265) {
-      doc.addPage();
-      addPdfWatermark(doc);
-      y = 20;
-    }
-    doc.setDrawColor(4, 120, 87);
-    doc.line(14, y, 196, y);
-    y += 5;
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(8);
-    doc.setTextColor(4, 120, 87);
-    doc.text("CONDOMANAGER AI - REGISTO AUTÊNTICO E ARQUIVADO EM PDF", 105, y, { align: "center" });
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(7);
-    doc.setTextColor(100, 116, 139);
-    doc.text(`Emissão: ${new Date().toLocaleDateString('pt-PT')} | Certificado Digital Inviolável (Browser & PWA)`, 105, y + 4, { align: "center" });
-
     const finalPdfName = fileName.toLowerCase().endsWith(".pdf") ? fileName : `${fileName}.pdf`;
     const blob = doc.output("blob");
     downloadBlob(blob, finalPdfName);
