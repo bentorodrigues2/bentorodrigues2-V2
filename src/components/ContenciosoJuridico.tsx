@@ -103,11 +103,11 @@ export function ContenciosoJuridico({
   const [ndAssinatura, setNdAssinatura] = useState<string>("");
   const [ndAdminNif, setNdAdminNif] = useState<string>("");
   const [ndAdminMorada, setNdAdminMorada] = useState<string>("");
-  // Localidade de assinatura da declaração — por omissão a do prédio, mas
-  // editável porque "localidade" do prédio guarda o concelho (ex: "Seixal")
-  // e nem sempre corresponde à freguesia onde a declaração é efetivamente
-  // assinada (ex: "Aldeia de Paio Pires").
-  const [ndLocalAssinatura, setNdLocalAssinatura] = useState<string>("");
+  // Localidade de assinatura da declaração — por omissão a freguesia real
+  // ("Aldeia de Paio Pires"), editável porque "localidade" do prédio guarda
+  // o concelho (ex: "Seixal"), que não corresponde à freguesia onde a
+  // declaração é efetivamente assinada.
+  const [ndLocalAssinatura, setNdLocalAssinatura] = useState<string>("Aldeia de Paio Pires");
 
   // --- ESTATUTOS DO PRÉDIO STATE ---
   const [customStatuteTitle, setCustomStatuteTitle] = useState<string>("");
@@ -512,13 +512,17 @@ export function ContenciosoJuridico({
 
     paragrafos.push(`A quotização mensal é paga até ao dia 8 de cada mês por transferência bancária${bancoPredio ? ` do banco ${bancoPredio}` : ""}${ibanPredio ? ` com o IBAN ${ibanPredio}` : ""}.`);
 
+    paragrafos.push(`A presente declaração destina-se a instruir a escritura ou documento particular autenticado de alienação da fração, nos termos do artigo 54.º do Código do Notariado, devendo da mesma constar menção expressa.`);
+
     return paragrafos;
   }, [selectedFracao, dadosFinanceirosNaoDivida, administradorNomeEfetivo, administradorNifEfetivo, administradorMoradaEfetiva, predio, contas]);
 
   // Bloco de encerramento (localidade/data + assinatura) — à parte do corpo
   // da declaração para poder ser alinhado à direita da folha, conforme a
   // convenção portuguesa de colocar data e assinatura do lado direito; vários
-  // parágrafos em branco antes da assinatura para deixar espaço a um carimbo.
+  // parágrafos em branco antes da linha de assinatura para deixar espaço a
+  // um carimbo, e uma linha própria para assinar por cima da legenda e do
+  // nome impresso do administrador (pedido explícito do administrador).
   const declaracaoFecho = useMemo(() => {
     const hoje = new Date();
     return [
@@ -526,6 +530,8 @@ export function ContenciosoJuridico({
       "",
       "",
       "",
+      "_______________________________",
+      "Assinatura do Administrador do Condomínio",
       `(${administradorNomeEfetivo})`
     ];
   }, [localAssinaturaEfetivo, administradorNomeEfetivo]);
@@ -562,7 +568,9 @@ export function ContenciosoJuridico({
         { label: "Estado da Fração", value: selectedFracaoInfo?.status || "Regularizada" },
         { label: "Emissão", value: new Date().toLocaleDateString("pt-PT") },
         { label: "Validade", value: `${ndDataValidade} (1 mês)` }
-      ]
+      ],
+      undefined,
+      { lineHeightFactor: 1.5 }
     );
 
     if (onAddDocumento) {

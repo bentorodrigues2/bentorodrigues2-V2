@@ -550,7 +550,13 @@ export async function generateAndDownloadPdf(
   // predio.patrimonio.assinatura_admin_base64, ou traço em branco) já usado
   // em generateDynamicReportPDF, recibos e correspondência. Opcional para
   // não alterar o comportamento dos outros chamadores desta função genérica.
-  assinatura?: { predio: any; administradorNome?: string }
+  assinatura?: { predio: any; administradorNome?: string },
+  // Opções de layout adicionais. lineHeightFactor ajusta o espaçamento
+  // entre linhas dentro de um mesmo parágrafo de texto corrido (jsPDF usa
+  // 1.15 por omissão, o que fica muito apertado em parágrafos longos como
+  // a Declaração de Dívidas ao Condomínio) — só aplicado quando indicado,
+  // para não alterar o espaçamento dos restantes chamadores desta função.
+  options?: { lineHeightFactor?: number }
 ) {
   try {
     const doc = new jsPDF({
@@ -559,6 +565,7 @@ export async function generateAndDownloadPdf(
       format: "a4"
     });
     doc.setLanguage("pt");
+    if (options?.lineHeightFactor) doc.setLineHeightFactor(options.lineHeightFactor);
 
     // Top Header: Logo centered at top (NO BARS)
     let y = addPdfHeaderWithLogo(doc);
