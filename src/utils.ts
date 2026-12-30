@@ -519,6 +519,12 @@ export async function generateAndDownloadPdf(
   sections: {
     heading?: string;
     content?: string | string[];
+    // Alinhamento do texto desta secção — "right" para blocos de
+    // data/assinatura de encerramento (convenção portuguesa de colocar a
+    // localidade/data e a assinatura do lado direito da folha). Omitido ou
+    // "left" mantém o comportamento habitual, para não alterar nenhum dos
+    // restantes chamadores desta função genérica.
+    align?: "left" | "right";
     // Tabela desenhada à mão (mesmo estilo de exportarTabelaParaPDF, mas
     // embutida no corpo do relatório em vez de um PDF próprio) — para
     // rubricas que precisam de colunas alinhadas (ex: "Despesas por
@@ -755,8 +761,16 @@ export async function generateAndDownloadPdf(
           addPdfWatermark(doc);
           y = 20;
         }
+        if (item === "") {
+          y += 4.2;
+          continue;
+        }
         const lines = doc.splitTextToSize(item, 180);
-        doc.text(lines, 14, y);
+        if (sec.align === "right") {
+          doc.text(lines, 196, y, { align: "right" });
+        } else {
+          doc.text(lines, 14, y);
+        }
         y += (lines.length * 4.2) + 2;
       }
       y += 4;

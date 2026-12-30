@@ -93,13 +93,19 @@ export function ContenciosoJuridico({
     d.setMonth(d.getMonth() + 1);
     return d.toLocaleDateString("pt-PT");
   }, []);
-  const [ndAssinatura, setNdAssinatura] = useState<string>(`${loggedUser.nome} - Administração do Condomínio`);
-  // NIF e morada pessoal do administrador — não existe em mais nenhum sítio
-  // da app (o login só guarda nome/email/role), por isso têm de ficar
-  // editáveis aqui, para o texto corrido "Eu, [administrador], portador do
-  // contribuinte..." da declaração.
+  // Nome/NIF/morada do administrador — pré-preenchidos automaticamente a
+  // partir do condómino identificado como administrador interno (ver
+  // "administradorInterno" mais abaixo); só ficam com valor próprio aqui se
+  // o utilizador escrever uma correção manual (ex: administração profissional
+  // externa, sem fração nenhuma no prédio).
+  const [ndAssinatura, setNdAssinatura] = useState<string>("");
   const [ndAdminNif, setNdAdminNif] = useState<string>("");
   const [ndAdminMorada, setNdAdminMorada] = useState<string>("");
+  // Localidade de assinatura da declaração — por omissão a do prédio, mas
+  // editável porque "localidade" do prédio guarda o concelho (ex: "Seixal")
+  // e nem sempre corresponde à freguesia onde a declaração é efetivamente
+  // assinada (ex: "Aldeia de Paio Pires").
+  const [ndLocalAssinatura, setNdLocalAssinatura] = useState<string>("");
 
   // --- ESTATUTOS DO PRÉDIO STATE ---
   const [customStatuteTitle, setCustomStatuteTitle] = useState<string>("");
@@ -211,6 +217,20 @@ export function ContenciosoJuridico({
   // Filter entities to current building
   const predioFracoes = fracoes.filter(f => f.id_predio === predio.id_predio);
   const predioAvisos = avisos.filter(a => a.id_predio === predio.id_predio);
+
+  // Identificação real do Administrador do Condomínio — em prédios geridos
+  // pelos próprios condóminos (sem administração profissional externa), o
+  // administrador é um condómino já identificado na plataforma (fração com
+  // administrador_interno = "Sim", mesmo critério usado em App.tsx para as
+  // notificações de ocorrências). Os campos manuais abaixo (NIF/morada/nome)
+  // só servem de correção/alternativa quando não há administrador interno
+  // identificado (ex: administração profissional externa).
+  const administradorInterno = predioFracoes.find(f => f.administrador_interno === "Sim")?.proprietario;
+  const moradaPredioCompleta = `${predio.morada_linha1 || ""} ${predio.num_porta || ""}, ${predio.localidade || ""}`.replace(/\s+/g, " ").trim();
+  const administradorNomeEfetivo = ndAssinatura || administradorInterno?.nome || loggedUser.nome;
+  const administradorNifEfetivo = ndAdminNif || administradorInterno?.nif || "";
+  const administradorMoradaEfetiva = ndAdminMorada || administradorInterno?.morada_alternativa || moradaPredioCompleta;
+  const localAssinaturaEfetivo = ndLocalAssinatura || predio.localidade || "";
 
   // Data real de hoje — antes estava fixa em "2026-07-15" (resíduo de
   // simulação), o que subavaliava sistematicamente os dias de mora e,
@@ -459,7 +479,7 @@ export function ContenciosoJuridico({
     const moradaPredio = `${predio.morada_linha1 || ""} ${predio.num_porta || ""}, ${predio.localidade || ""}`.replace(/\s+/g, " ").trim();
     const moradaFiscalProprietario = selectedFracao.proprietario.morada_alternativa || moradaPredio;
 
-    const introComum = `Nos termos do artigo 1424.º-A do Código Civil e do artigo 54.º do Código do Notariado, e para efeitos de escritura, eu, ${loggedUser.nome} portador do contribuinte ${ndAdminNif || "____________"} e residente em ${ndAdminMorada || "____________"}, na qualidade de administrador do condomínio do Prédio sito na ${moradaPredio}, com o contribuinte ${predio.nif}, declaro por este meio que o proprietário ${selectedFracao.proprietario.nome} com contribuinte ${selectedFracao.proprietario.nif} com a morada fiscal em ${moradaFiscalProprietario}, PROPRIETÁRIO da fração "${selectedFracao.fracao_nome}", correspondente ao ${selectedFracao.piso || "R/C"}, do prédio sito ${moradaPredio},`;
+    const introComum = `Nos termos do artigo 1424.º-A do Código Civil e do artigo 54.º do Código do Notariado, e para efeitos de escritura, eu, ${administradorNomeEfetivo} portador do contribuinte ${administradorNifEfetivo || "____________"} e residente em ${administradorMoradaEfetiva || "____________"}, na qualidade de administrador do condomínio do Prédio sito na ${moradaPredio}, com o contribuinte ${predio.nif}, declaro por este meio que o proprietário ${selectedFracao.proprietario.nome} com contribuinte ${selectedFracao.proprietario.nif} com a morada fiscal em ${moradaFiscalProprietario}, PROPRIETÁRIO da fração "${selectedFracao.fracao_nome}", correspondente ao ${selectedFracao.piso || "R/C"}, do prédio sito ${moradaPredio},`;
 
     if (d.temDivida) {
       paragrafos.push(`${introComum} é devedor(a) para com o condomínio, até à presente data, da quantia total de ${d.total.toFixed(2)}€, discriminada do seguinte modo:`);
@@ -486,14 +506,23 @@ export function ContenciosoJuridico({
 
     paragrafos.push("A quotização mensal é paga até ao dia 8 de cada mês por transferência bancária.");
 
-    const hoje = new Date();
-    paragrafos.push(`${predio.localidade}, ${hoje.getDate()} de ${MESES_PT[hoje.getMonth()]} de ${hoje.getFullYear()}`);
-    paragrafos.push("");
-    paragrafos.push(`(${ndAssinatura})`);
-    paragrafos.push("Administrador do Condomínio");
-
     return paragrafos;
-  }, [selectedFracao, dadosFinanceirosNaoDivida, ndAdminNif, ndAdminMorada, ndAssinatura, loggedUser.nome, predio]);
+  }, [selectedFracao, dadosFinanceirosNaoDivida, administradorNomeEfetivo, administradorNifEfetivo, administradorMoradaEfetiva, predio]);
+
+  // Bloco de encerramento (localidade/data + assinatura) — à parte do corpo
+  // da declaração para poder ser alinhado à direita da folha, conforme a
+  // convenção portuguesa de colocar data e assinatura do lado direito; vários
+  // parágrafos em branco antes da assinatura para deixar espaço a um carimbo.
+  const declaracaoFecho = useMemo(() => {
+    const hoje = new Date();
+    return [
+      `${localAssinaturaEfetivo}, ${hoje.getDate()} de ${MESES_PT[hoje.getMonth()]} de ${hoje.getFullYear()}`,
+      "",
+      "",
+      "",
+      `(${administradorNomeEfetivo})`
+    ];
+  }, [localAssinaturaEfetivo, administradorNomeEfetivo]);
 
   // Exporta a Carta de Não Dívida como PDF real (jsPDF), em vez de depender
   // do "imprimir do browser -> Guardar como PDF" do handlePrintDocument —
@@ -509,7 +538,7 @@ export function ContenciosoJuridico({
     // pedido explícito do administrador ("o pdf não está igual").
     const sections: Parameters<typeof generateAndDownloadPdf>[1] = [
       { content: declaracaoParagrafos },
-      { content: [`Declaração válida até ${ndDataValidade} (1 mês), nos termos do regulamento do condomínio.`] }
+      { content: declaracaoFecho, align: "right" }
     ];
 
     generateAndDownloadPdf(
@@ -523,7 +552,7 @@ export function ContenciosoJuridico({
         { label: "Permilagem", value: `${selectedFracao.permilagem || 0}‰` },
         { label: "Proprietário", value: selectedFracao.proprietario.nome },
         { label: "NIF do Proprietário", value: selectedFracao.proprietario.nif || "" },
-        { label: "Administrador do Condomínio", value: loggedUser.nome },
+        { label: "Administrador do Condomínio", value: administradorNomeEfetivo },
         { label: "Estado da Fração", value: selectedFracaoInfo?.status || "Regularizada" },
         { label: "Emissão", value: new Date().toLocaleDateString("pt-PT") },
         { label: "Validade", value: `${ndDataValidade} (1 mês)` }
@@ -1278,29 +1307,38 @@ ${formatDatePT(anchorDate.toISOString().split("T")[0])}`);
                     <span className="font-medium text-slate-800 dark:text-white">{ndDataValidade}</span>
                   </div>
                   <div>
-                    <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">Nome do Administrador (para campo de Assinatura Original)</label>
+                    <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">Nome do Administrador {administradorInterno && <span className="text-emerald-600 normal-case font-normal">(auto)</span>}</label>
                     <input
                       type="text"
-                      value={ndAssinatura}
+                      value={ndAssinatura || administradorNomeEfetivo}
                       onChange={e => setNdAssinatura(e.target.value)}
                       className="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 font-medium text-slate-800 dark:text-white text-xs"
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">NIF do Administrador</label>
+                    <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">NIF do Administrador {administradorInterno && <span className="text-emerald-600 normal-case font-normal">(auto)</span>}</label>
                     <input
                       type="text"
-                      value={ndAdminNif}
+                      value={ndAdminNif || administradorNifEfetivo}
                       onChange={e => setNdAdminNif(e.target.value)}
                       className="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 font-medium text-slate-800 dark:text-white text-xs"
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">Morada do Administrador</label>
+                    <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">Morada do Administrador {administradorInterno && <span className="text-emerald-600 normal-case font-normal">(auto)</span>}</label>
                     <input
                       type="text"
-                      value={ndAdminMorada}
+                      value={ndAdminMorada || administradorMoradaEfetiva}
                       onChange={e => setNdAdminMorada(e.target.value)}
+                      className="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 font-medium text-slate-800 dark:text-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">Localidade de Assinatura</label>
+                    <input
+                      type="text"
+                      value={ndLocalAssinatura || localAssinaturaEfetivo}
+                      onChange={e => setNdLocalAssinatura(e.target.value)}
                       className="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 font-medium text-slate-800 dark:text-white text-xs"
                     />
                   </div>
@@ -1379,7 +1417,7 @@ ${formatDatePT(anchorDate.toISOString().split("T")[0])}`);
                     <div className="text-right space-y-1">
                       <span className="text-[8px] font-bold text-slate-600 uppercase tracking-wider block mb-1">Dados Administrativos</span>
                       <p className="text-[9px] text-slate-600"><strong>Contribuinte NIF:</strong> {selectedFracao.proprietario.nif || "999999990"}</p>
-                      <p className="text-[9px] text-slate-600"><strong>Administrador do Condomínio:</strong> {loggedUser.nome}</p>
+                      <p className="text-[9px] text-slate-600"><strong>Administrador do Condomínio:</strong> {administradorNomeEfetivo}</p>
                       <p className="text-[9px] text-slate-600"><strong>Data de Emissão:</strong> {new Date().toLocaleDateString("pt-PT", { day: "2-digit", month: "long", year: "numeric" })}</p>
                       <p className="text-[9px] text-slate-600"><strong>Validade:</strong> {ndDataValidade} (1 mês)</p>
                       <p className="text-[9px] text-slate-600"><strong>Estado da Fração:</strong> <span className={`font-bold uppercase ${selectedFracaoInfo?.status === "Contencioso" ? "text-red-600" : "text-emerald-600"}`}>{selectedFracaoInfo?.status || "Regularizada"}</span></p>
@@ -1391,7 +1429,12 @@ ${formatDatePT(anchorDate.toISOString().split("T")[0])}`);
                     {declaracaoParagrafos.map((p, idx) => (
                       p === "" ? <div key={idx} className="h-2" /> : <p key={idx} className="text-justify">{p}</p>
                     ))}
-                    <p className="text-[9px] text-slate-500 pt-2">Declaração válida até {ndDataValidade} (1 mês), nos termos do regulamento do condomínio.</p>
+                  </div>
+
+                  <div className="text-right text-[10px] text-slate-800 leading-relaxed">
+                    {declaracaoFecho.map((p, idx) => (
+                      p === "" ? <div key={idx} className="h-2" /> : <p key={idx}>{p}</p>
+                    ))}
                   </div>
                 </div>
               </div>
@@ -2278,7 +2321,7 @@ ${formatDatePT(anchorDate.toISOString().split("T")[0])}`);
                     <div className="text-right space-y-1">
                       <span className="text-[8px] font-bold text-slate-600 uppercase tracking-wider block mb-1">Dados Administrativos</span>
                       <p className="text-[9px] text-slate-600"><strong>Contribuinte NIF:</strong> {selectedFracao.proprietario.nif || "999999990"}</p>
-                      <p className="text-[9px] text-slate-600"><strong>Administrador do Condomínio:</strong> {loggedUser.nome}</p>
+                      <p className="text-[9px] text-slate-600"><strong>Administrador do Condomínio:</strong> {administradorNomeEfetivo}</p>
                       <p className="text-[9px] text-slate-600"><strong>Data de Emissão:</strong> {new Date().toLocaleDateString("pt-PT", { day: "2-digit", month: "long", year: "numeric" })}</p>
                       <p className="text-[9px] text-slate-600"><strong>Validade:</strong> {ndDataValidade} (1 mês)</p>
                       <p className="text-[9px] text-slate-600"><strong>Estado da Fração:</strong> <span className={`font-bold uppercase ${selectedFracaoInfo?.status === "Contencioso" ? "text-red-600" : "text-emerald-600"}`}>{selectedFracaoInfo?.status || "Regularizada"}</span></p>
@@ -2293,7 +2336,11 @@ ${formatDatePT(anchorDate.toISOString().split("T")[0])}`);
                         {declaracaoParagrafos.map((p, idx) => (
                           p === "" ? <div key={idx} className="h-2" /> : <p key={idx} className="text-justify">{p}</p>
                         ))}
-                        <p className="text-[9px] text-slate-500 pt-2">Declaração válida até {ndDataValidade} (1 mês), nos termos do regulamento do condomínio.</p>
+                        <div className="text-right pt-2">
+                          {declaracaoFecho.map((p, idx) => (
+                            p === "" ? <div key={idx} className="h-2" /> : <p key={idx}>{p}</p>
+                          ))}
+                        </div>
                       </>
                     ) : (
                       <>
