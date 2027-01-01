@@ -2205,6 +2205,10 @@ export function FinanceiroAvancado({
                     <span className="w-3 h-3 rounded bg-emerald-200 dark:bg-emerald-800/70 border border-emerald-300 dark:border-emerald-700"></span>
                     Liquidado
                   </span>
+                  <span className="flex items-center gap-1.5 text-[10px] font-bold text-slate-600 dark:text-slate-400">
+                    <span className="w-3 h-3 rounded bg-slate-200 dark:bg-slate-700 border border-slate-300 dark:border-slate-600"></span>
+                    Sem cobrança emitida
+                  </span>
                 </div>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
@@ -2347,7 +2351,12 @@ export function FinanceiroAvancado({
                         return (
                         <td key={mIdx} className={`py-2 px-2 text-right whitespace-nowrap border-r border-white dark:border-slate-950 group ${
                           emEdicao ? "bg-white dark:bg-slate-900" :
-                          c?.pago
+                          !c
+                            // Sem aviso nenhum emitido para esta fração/mês — não é dívida
+                            // nenhuma (nunca houve cobrança), por isso não fica a vermelho
+                            // como um mês realmente por pagar.
+                            ? "text-slate-500 dark:text-slate-500 font-semibold bg-slate-100/70 dark:bg-slate-800/40"
+                            : c.pago
                             ? "text-emerald-900 dark:text-emerald-200 font-black bg-emerald-200 dark:bg-emerald-800/70"
                             : "text-red-900 dark:text-red-200 font-black bg-red-200 dark:bg-red-800/70"
                         }`}>
@@ -2447,7 +2456,9 @@ export function FinanceiroAvancado({
                           </td>
                           {l.meses.map((c, mIdx) => (
                             <td key={mIdx} className={`py-2 px-2 text-right whitespace-nowrap ${
-                              c?.pago
+                              !c
+                                ? "text-slate-500 dark:text-slate-500 font-semibold bg-slate-50/60 dark:bg-slate-800/30"
+                                : c.pago
                                 ? "text-emerald-800 dark:text-emerald-300 font-bold bg-emerald-100/80 dark:bg-emerald-900/40"
                                 : "text-red-800 dark:text-red-300 font-bold bg-red-100/80 dark:bg-red-900/40"
                             }`}>
