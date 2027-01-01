@@ -15,7 +15,7 @@ import {
 import { Predio, Fracao, Aviso, LoggedUser, Documento, RevisaoOrcamento, OrcamentoPrevisional, RubricaDespesaPrevista, Conta, Movimento, Reuniao } from "../types";
 import type { ObraExtraordinaria } from "./GestaoManutencaoIntervencoes";
 import { jsPDF } from "jspdf";
-import { formatDatePT, formatQuotaReceiptNumber, parseValorMonetario, escolherIbanContaPorTipo, gerarReferenciaBR23E, exportarBalanceteMapaAnualXLS, exportToXLS, calcularRatesPredio, calcularQuotaOrdinariaFracao, isLojaExterior, generateAndDownloadPdf, mesReferenciaAviso, ehDividaAvulsaAnterior } from "../utils";
+import { formatDatePT, formatQuotaReceiptNumber, parseValorMonetario, escolherIbanContaPorTipo, gerarReferenciaBR23E, exportarBalanceteMapaAnualXLS, exportarQuotasOrdinariasFCRXLS, exportToXLS, calcularRatesPredio, calcularQuotaOrdinariaFracao, isLojaExterior, generateAndDownloadPdf, mesReferenciaAviso, ehDividaAvulsaAnterior } from "../utils";
 import { downloadOfficialReceiptPDF } from "../utils/receiptGenerator";
 import { MoneyInput } from "./MoneyInput";
 import { AccordionSection } from "./AccordionSection";
@@ -2580,13 +2580,30 @@ export function GestaoQuotasOrcamento({
           <div className="flex justify-end">
             <button
               type="button"
-              onClick={() => exportarBalanceteMapaAnualXLS(predio, predioFracoesFiltradas, new Date().getFullYear(), avisos)}
+              onClick={() => exportarQuotasOrdinariasFCRXLS(predio, predioFracoesFiltradas.map(f => {
+                const quotaTotal = quotaCalculadaRevisao(f);
+                const quotaOrdinariaPart = Math.round(quotaTotal * 0.9 * 100) / 100;
+                const quotaFCRPart = Math.round(quotaTotal * 0.1 * 100) / 100;
+                const referenciaReal = f.referencia_br23e || f.proprietario?.referencia_br23e || gerarReferenciaBR23E(f.fracao_nome, f.id_fracao);
+                return {
+                  fracao: f.fracao_nome,
+                  piso: f.piso || "",
+                  condomino: f.proprietario?.nome || "",
+                  email: f.proprietario?.email || "",
+                  permilagem: f.permilagem || 0,
+                  quotaOrdinaria: quotaOrdinariaPart,
+                  fundoReserva: quotaFCRPart,
+                  banco: contaOrdinariaSel?.banco || "",
+                  iban: contaOrdinariaSel?.iban || "",
+                  referencia: referenciaReal
+                };
+              }))}
               className="bg-slate-800 hover:bg-slate-900 text-white px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all"
-              title="Descarregar grelha das 12 quotas mensais das frações visíveis em Excel/CSV para entregar em Assembleia"
-              aria-label="Descarregar grelha das 12 quotas mensais das frações visíveis em Excel/CSV para entregar em Assembleia"
+              title="Descarregar exatamente a tabela apresentada no ecrã (Quota Ordinária, Fundo de Reserva e Total a Pagar por fração) em Excel"
+              aria-label="Descarregar exatamente a tabela apresentada no ecrã (Quota Ordinária, Fundo de Reserva e Total a Pagar por fração) em Excel"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>Exportar Mapa Anual (XLS)</span>
+              <span>Exportar Excel</span>
             </button>
           </div>
 

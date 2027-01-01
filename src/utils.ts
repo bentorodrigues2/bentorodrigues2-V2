@@ -4031,6 +4031,150 @@ export async function exportarBalanceteMapaAnualXLS(
 }
 
 // ============================================================================
+// EXPORTAÇÃO XLS DA SECÇÃO "2.1 QUOTAS ORDINÁRIAS & FUNDO DE RESERVA"
+// ============================================================================
+// Pedido explícito do administrador: o botão de exportar desta tabela estava
+// a reutilizar exportarBalanceteMapaAnualXLS (o Mapa Anual de 12 meses, igual
+// ao de outros relatórios de movimentos) em vez de exportar só o que está no
+// ecrã — uma linha por fração com a quota do mês corrente (Ordinária + FCR)
+// e o IBAN/referência de pagamento associados. Esta função gera exatamente
+// isso, sem misturar com o histórico mensal de avisos.
+export async function exportarQuotasOrdinariasFCRXLS(
+  predio: Predio,
+  linhas: {
+    fracao: string;
+    piso: string;
+    condomino: string;
+    email?: string;
+    permilagem: number;
+    quotaOrdinaria: number;
+    fundoReserva: number;
+    banco: string;
+    iban: string;
+    referencia: string;
+  }[]
+) {
+  try {
+    let ExcelJS: any;
+    try {
+      ExcelJS = (await import("exceljs")).default;
+    } catch (errImport: any) {
+      const ehFalhaDeChunk = /dynamically imported module|loading chunk|failed to fetch/i.test(errImport?.message || "");
+      alert(ehFalhaDeChunk
+        ? "Foi publicada uma nova versão da aplicação depois desta página ter aberto. Atualiza a página (F5) e tenta exportar outra vez."
+        : "Ocorreu um erro ao preparar o ficheiro Excel.");
+      return false;
+    }
+
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = "CondoManager AI";
+    workbook.created = new Date();
+
+    const sheet = workbook.addWorksheet("Quotas Ordinárias & FCR", { views: [{ showGridLines: false }] });
+
+    try {
+      const base64Logo = (LOGO_HORIZONTAL_BASE64 || "").split(",")[1];
+      if (base64Logo) {
+        const imageId = workbook.addImage({ base64: base64Logo, extension: "png" });
+        sheet.addImage(imageId, { tl: { col: 0, row: 0.1 }, ext: { width: 190, height: 46 } });
+      }
+    } catch (errLogo) {
+      console.warn("[exportarQuotasOrdinariasFCRXLS] Não foi possível incluir o logótipo:", errLogo);
+    }
+    sheet.getRow(1).height = 20;
+    sheet.getRow(2).height = 10;
+
+    const headers = ["Fração", "Piso", "Condómino", "Email", "Permilagem (‰)", "Quota Ordinária (€)", "Fundo de Reserva (€)", "Total a Pagar (€)", "Conta / Banco", "IBAN", "Referência Pagamento"];
+    const numCols = headers.length;
+    const mesAno = new Date().toLocaleDateString("pt-PT", { month: "long", year: "numeric" });
+
+    sheet.mergeCells(3, 1, 3, numCols);
+    const tituloCell = sheet.getCell(3, 1);
+    tituloCell.value = `${(predio.nome || "EDIFÍCIO").toUpperCase()} — Quotas Ordinárias & Fundo de Reserva — ${mesAno}`;
+    tituloCell.font = { bold: true, size: 13, color: { argb: "FF0F172A" } };
+
+    sheet.mergeCells(4, 1, 4, numCols);
+    const subtituloCell = sheet.getCell(4, 1);
+    subtituloCell.value = `${predio.morada_linha1 || ""}, ${predio.localidade || ""}  |  NIF: ${predio.nif || "—"}  |  Emitido em ${new Date().toLocaleDateString("pt-PT")}`;
+    subtituloCell.font = { italic: true, size: 9, color: { argb: "FF64748B" } };
+
+    const HEADER_ROW = 6;
+    const headerRow = sheet.getRow(HEADER_ROW);
+    headers.forEach((h, i) => {
+      const cell = headerRow.getCell(i + 1);
+      cell.value = h;
+      cell.font = { bold: true, size: 9, color: { argb: "FFFFFFFF" } };
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF059669" } };
+      cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
+      cell.border = { bottom: { style: "medium", color: { argb: "FF047857" } } };
+    });
+    headerRow.height = 26;
+
+    const rows: (string | number)[][] = linhas.map(l => [
+      `Fração ${l.fracao}`,
+      l.piso || "—",
+      l.condomino || "Sem Proprietário",
+      l.email || "—",
+      l.permilagem,
+      Number(l.quotaOrdinaria.toFixed(2)),
+      Number(l.fundoReserva.toFixed(2)),
+      Number((l.quotaOrdinaria + l.fundoReserva).toFixed(2)),
+      l.banco || "Conta Geral",
+      l.iban || "—",
+      l.referencia
+    ]);
+
+    const totalPermilagem = linhas.reduce((s, l) => s + (Number(l.permilagem) || 0), 0);
+    const totalOrdinaria = linhas.reduce((s, l) => s + l.quotaOrdinaria, 0);
+    const totalFCR = linhas.reduce((s, l) => s + l.fundoReserva, 0);
+    const totalGeral = totalOrdinaria + totalFCR;
+    rows.push(["TOTAL GLOBAL", "—", "—", "—", totalPermilagem, Number(totalOrdinaria.toFixed(2)), Number(totalFCR.toFixed(2)), Number(totalGeral.toFixed(2)), "—", "—", "—"]);
+
+    const colunasMonetarias = new Set([5, 6, 7]);
+    rows.forEach((row, rIdx) => {
+      const isTotals = rIdx === rows.length - 1;
+      const excelRow = sheet.getRow(HEADER_ROW + 1 + rIdx);
+      for (let cIdx = 0; cIdx < numCols; cIdx++) {
+        const val = row[cIdx] ?? "";
+        const cell = excelRow.getCell(cIdx + 1);
+        cell.value = val;
+        if (colunasMonetarias.has(cIdx)) cell.numFmt = '#,##0.00 "€"';
+        cell.font = { size: 8.5, bold: isTotals, color: { argb: isTotals ? "FF047857" : "FF1E293B" } };
+        cell.alignment = { vertical: "middle", horizontal: (colunasMonetarias.has(cIdx) || cIdx === 4) ? "right" : (cIdx === 0 ? "left" : "center"), wrapText: false };
+        cell.border = {
+          top: { style: "hair", color: { argb: "FFE2E8F0" } },
+          bottom: { style: isTotals ? "medium" : "hair", color: { argb: isTotals ? "FF047857" : "FFE2E8F0" } }
+        };
+        if (isTotals) {
+          cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFECFDF5" } };
+        } else if (rIdx % 2 === 1) {
+          cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF8FAFC" } };
+        }
+      }
+    });
+
+    headers.forEach((h, i) => {
+      const maiorConteudo = rows.reduce((max, r) => Math.max(max, String(r[i] ?? "").length), h.length);
+      sheet.getColumn(i + 1).width = Math.min(Math.max(maiorConteudo + 2, 10), 30);
+    });
+    sheet.getColumn(3).width = 26;
+    sheet.getColumn(4).width = 24;
+    sheet.getColumn(10).width = 24;
+    sheet.views = [{ state: "frozen", xSplit: 1, ySplit: HEADER_ROW, showGridLines: false }];
+
+    const buffer = await workbook.xlsx.writeBuffer();
+    const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    const fileName = `Quotas_Ordinarias_FCR_${predio.nome.replace(/\s+/g, "_")}.xlsx`;
+    downloadBlob(blob, fileName);
+    return true;
+  } catch (err) {
+    console.error("Erro ao exportar Quotas Ordinárias & FCR:", err);
+    alert("Ocorreu um erro ao exportar as Quotas Ordinárias & Fundo de Reserva.");
+    return false;
+  }
+}
+
+// ============================================================================
 // GERADOR OFICIAL DE CONVOCATÓRIA DE ASSEMBLEIA GERAL EM PDF (LEI N.º 8/2022)
 // ============================================================================
 export function gerarConvocatoriaOficialPDF(
